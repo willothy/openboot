@@ -17,6 +17,7 @@ use crate::canvas::Canvas;
 use crate::color::{alpha_f, hex, mul8};
 use crate::geom::{coalesce, Rect};
 use crate::icons;
+use crate::image::Image;
 use crate::mask::Mask;
 use crate::text::{Typography, Weight};
 
@@ -32,6 +33,22 @@ pub struct Entry {
     pub title: String,
     pub subtitle: String,
     pub icon: Icon,
+    /// Artwork replacing the monogram. Opaque images fill the tile; images with
+    /// transparency are drawn as a logo on a neutral tile (or bare, see `Config`).
+    pub image: Option<Image>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ToolButton {
+    pub tool: Tool,
+    /// Replaces the built-in glyph.
+    pub image: Option<Image>,
+}
+
+impl From<Tool> for ToolButton {
+    fn from(tool: Tool) -> Self {
+        Self { tool, image: None }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -86,6 +103,13 @@ pub struct Theme {
     pub accent: u32,
     pub text: u32,
     pub text_dim: u32,
+    /// Backdrop for transparent icons.
+    pub tile_top: u32,
+    pub tile_bottom: u32,
+    /// Drawn over the gradient, scaled to cover the screen.
+    pub wallpaper: Option<Image>,
+    /// How much to darken the wallpaper for legibility, 0..=255.
+    pub wallpaper_dim: u32,
 }
 
 impl Default for Theme {
@@ -112,6 +136,10 @@ impl Default for Theme {
             accent: hex(0x8aa4ff),
             text: hex(0xf3f5fb),
             text_dim: hex(0x9098ad),
+            tile_top: hex(0x3a4156),
+            tile_bottom: hex(0x1c202c),
+            wallpaper: None,
+            wallpaper_dim: 90,
         }
     }
 }
@@ -126,6 +154,8 @@ pub struct Config {
     /// UI scale; `None` derives it from the vertical resolution.
     pub scale: Option<f32>,
     pub theme: Theme,
+    /// Put transparent icons on a tile; when false they are drawn bare.
+    pub icon_backdrop: bool,
 }
 
 impl Default for Config {
@@ -137,6 +167,7 @@ impl Default for Config {
             animations: true,
             scale: None,
             theme: Theme::default(),
+            icon_backdrop: true,
         }
     }
 }
@@ -228,6 +259,28 @@ impl Metrics {
     }
 }
 
+/// Entry artwork, pre-scaled to the tile once at start-up.
+enum Art {
+    Monogram,
+    Full(Image),
+    Logo(Image),
+    Bare(Image),
+}
+
+impl Art {
+    fn prepare(img: Option<&Image>, m: &Metrics, backdrop: bool) -> Self {
+        match img {
+            None => Art::Monogram,
+            Some(img) if img.is_opaque() => Art::Full(img.cover(m.tile, m.tile)),
+            Some(img) if backdrop => {
+                let inner = m.tile * 62 / 100;
+                Art::Logo(img.contain(inner, inner))
+            }
+            Some(img) => Art::Bare(img.contain(m.tile, m.tile)),
+        }
+    }
+}
+
 struct Masks {
     tile: Mask,
     tile_edge: Mask,
@@ -242,7 +295,7 @@ struct Masks {
 }
 
 impl Masks {
-    fn new(m: &Metrics, tools: &[Tool]) -> Self {
+    fn new(m: &Metrics, tools: &[ToolButton]) -> Self {
         let ring_size = m.tile + 2 * m.ring_pad;
         let tool_ring = m.tool_d + 2 * m.tool_pad;
         let stroke = (2.5 * m.s).max(1.5);
@@ -256,7 +309,7 @@ impl Masks {
             tool_ring: Mask::rounded_ring(tool_ring, tool_ring, tool_ring / 2, stroke),
             tool_glyphs: tools
                 .iter()
-                .map(|t| icons::render(t.glyph(), m.tool_icon, (2.2 * m.s).max(1.5)))
+                .map(|t| icons::render(t.tool.glyph(), m.tool_icon, (2.2 * m.s).max(1.5)))
                 .collect(),
             bar: Mask::rounded_rect(m.bar_w, m.bar_h, m.bar_h / 2),
             progress: Mask::rounded_rect(m.progress_w, m.progress_h, m.progress_h / 2),
@@ -355,6 +408,8 @@ pub struct Ui {
     frame: Canvas,
     entries: Vec<Entry>,
     tools: Vec<Tool>,
+    art: Vec<Art>,
+    tool_art: Vec<Option<Image>>,
 
     phase: Phase,
     now: f32,
@@ -384,12 +439,30 @@ pub struct Ui {
 }
 
 impl Ui {
-    pub fn new(width: usize, height: usize, typo: Typography, entries: Vec<Entry>, tools: Vec<Tool>, cfg: Config, now: f32) -> Self {
+    pub fn new(
+        width: usize,
+        height: usize,
+        typo: Typography,
+        entries: Vec<Entry>,
+        tools: Vec<ToolButton>,
+        cfg: Config,
+        now: f32,
+    ) -> Self {
         let (w, h) = (width as i32, height as i32);
         let m = Metrics::new(w, h, cfg.scale);
         let masks = Masks::new(&m, &tools);
         let mut bg = Canvas::new(width, height);
         background::paint(&mut bg, cfg.theme.bg_top, cfg.theme.bg_bottom, &cfg.theme.glows);
+        if let Some(wp) = &cfg.theme.wallpaper {
+            bg.draw_image(&wp.cover(w, h), 0, 0, 255, None);
+            bg.darken(bg.bounds(), 256 - cfg.theme.wallpaper_dim.min(255));
+        }
+        let art = entries.iter().map(|e| Art::prepare(e.image.as_ref(), &m, cfg.icon_backdrop)).collect();
+        let tool_art = tools
+            .iter()
+            .map(|t| t.image.as_ref().map(|img| img.contain(m.tool_icon * 3 / 2, m.tool_icon * 3 / 2)))
+            .collect();
+        let tools: Vec<Tool> = tools.into_iter().map(|t| t.tool).collect();
         let mut frame = Canvas::new(width, height);
         frame.fill(0);
 
@@ -412,6 +485,8 @@ impl Ui {
             frame,
             entries,
             tools,
+            art,
+            tool_art,
             phase,
             now,
             row,
@@ -948,8 +1023,8 @@ impl Ui {
         }
         self.dirty.retain(|r| !r.is_empty());
 
-        let Ui { frame, bg, typo, masks, entries, tools, cfg, m, dirty, .. } = self;
-        let mut p = Painter { frame, typo, masks, entries, tools, theme: &cfg.theme, m };
+        let Ui { frame, bg, typo, masks, entries, tools, art, tool_art, cfg, m, dirty, .. } = self;
+        let mut p = Painter { frame, typo, masks, entries, tools, art, tool_art, theme: &cfg.theme, m };
         for r in dirty.iter() {
             p.frame.set_clip(*r);
             if fade == 0 {
@@ -980,6 +1055,8 @@ struct Painter<'a> {
     masks: &'a Masks,
     entries: &'a [Entry],
     tools: &'a [Tool],
+    art: &'a [Art],
+    tool_art: &'a [Option<Image>],
     theme: &'a Theme,
     m: &'a Metrics,
 }
@@ -993,14 +1070,30 @@ impl Painter<'_> {
                 self.frame.draw_mask(&mk.ring_glow, x - m.glow_blur, y - m.glow_blur, self.theme.accent, alpha);
             }
             Kind::Tile { i, x, y, alpha, dim } => {
-                let icon = &self.entries[i].icon;
+                if let Art::Bare(img) = &self.art[i] {
+                    let (ix, iy) = (x + (m.tile - img.width) / 2, y + (m.tile - img.height) / 2);
+                    self.frame.draw_image(img, ix, iy, mul8(alpha, 255 - dim), None);
+                    return;
+                }
                 self.frame.draw_mask(&mk.tile_shadow, x - m.shadow_blur, y - m.shadow_blur + m.shadow_dy, 0, mul8(alpha, 150));
-                self.frame.draw_mask_vgradient(&mk.tile, x, y, icon.top, icon.bottom, alpha);
+                match &self.art[i] {
+                    Art::Monogram => {
+                        let icon = &self.entries[i].icon;
+                        self.frame.draw_mask_vgradient(&mk.tile, x, y, icon.top, icon.bottom, alpha);
+                        let b = self.typo.measure(Weight::SemiBold, m.mono_size, &icon.monogram);
+                        let tx = x + (m.tile - b.width) / 2;
+                        let baseline = y + m.tile / 2 - (b.top + b.bottom) / 2;
+                        self.typo.draw(self.frame, Weight::SemiBold, m.mono_size, tx, baseline, &icon.monogram, 0xFFFFFF, alpha);
+                    }
+                    Art::Full(img) => self.frame.draw_image(img, x, y, alpha, Some(&mk.tile)),
+                    Art::Logo(img) => {
+                        self.frame.draw_mask_vgradient(&mk.tile, x, y, self.theme.tile_top, self.theme.tile_bottom, alpha);
+                        let (ix, iy) = (x + (m.tile - img.width) / 2, y + (m.tile - img.height) / 2);
+                        self.frame.draw_image(img, ix, iy, alpha, None);
+                    }
+                    Art::Bare(_) => unreachable!(),
+                }
                 self.frame.draw_mask(&mk.tile_edge, x, y, 0xFFFFFF, mul8(alpha, 46));
-                let b = self.typo.measure(Weight::SemiBold, m.mono_size, &icon.monogram);
-                let tx = x + (m.tile - b.width) / 2;
-                let baseline = y + m.tile / 2 - (b.top + b.bottom) / 2;
-                self.typo.draw(self.frame, Weight::SemiBold, m.mono_size, tx, baseline, &icon.monogram, 0xFFFFFF, alpha);
                 if dim > 0 {
                     self.frame.draw_mask(&mk.tile, x, y, 0, mul8(alpha, dim));
                 }
@@ -1011,11 +1104,16 @@ impl Painter<'_> {
             Kind::Tool { i, x, y, alpha, focus } => {
                 let bg = crate::color::lerp(0xFFFFFF, self.theme.accent, focus);
                 self.frame.draw_mask(&mk.tool_disc, x, y, bg, mul8(alpha, 22 + mul8(focus, 200)));
-                let g = &mk.tool_glyphs[i];
-                let gx = x + (m.tool_d - g.width) / 2;
-                let gy = y + (m.tool_d - g.height) / 2;
-                let fg = crate::color::lerp(self.theme.text, 0x0b0d16, focus);
-                self.frame.draw_mask(g, gx, gy, fg, mul8(alpha, 200 + mul8(focus, 55)));
+                if let Some(img) = &self.tool_art[i] {
+                    let (ix, iy) = (x + (m.tool_d - img.width) / 2, y + (m.tool_d - img.height) / 2);
+                    self.frame.draw_image(img, ix, iy, alpha, None);
+                } else {
+                    let g = &mk.tool_glyphs[i];
+                    let gx = x + (m.tool_d - g.width) / 2;
+                    let gy = y + (m.tool_d - g.height) / 2;
+                    let fg = crate::color::lerp(self.theme.text, 0x0b0d16, focus);
+                    self.frame.draw_mask(g, gx, gy, fg, mul8(alpha, 200 + mul8(focus, 55)));
+                }
                 if focus > 0 {
                     let label = self.tools[i].label();
                     let b = self.typo.measure(Weight::Regular, m.tool_label_size, label);

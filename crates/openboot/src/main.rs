@@ -110,6 +110,7 @@ fn ui_entry(e: &BootEntry) -> ui::Entry {
         title: e.title.clone(),
         subtitle: e.subtitle.clone(),
         icon: catalog::icon(&e.os, &e.title),
+        image: None,
     }
 }
 
@@ -209,6 +210,7 @@ impl App {
             ..ui::Config::default()
         };
         let t0 = clock.micros();
+        let tools = tools.into_iter().map(Into::into).collect();
         let mut ui = Ui::new(w, h, typo, entries, tools, ui_cfg, clock.now());
         log::info!("ui ready in {} ms", (clock.micros() - t0) / 1000);
         if cfg.display.clock {
