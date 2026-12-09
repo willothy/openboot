@@ -47,6 +47,14 @@ vm-kernel kernel initrd="" *args:
 vm-fresh *args:
     cargo xtask run --disk --fresh "$@"
 
+# Secure Boot VM: test keys enrolled, openboot and demo loaders signed, plus one unsigned loader
+vm-sb *args:
+    cargo xtask run --disk --demo --secure-boot "$@"
+
+# Secure Boot through shim: openboot and demo loaders signed only with an enrolled MOK key
+vm-shim *args:
+    cargo xtask run --disk --demo --shim "$@"
+
 # Boot from QEMU's virtual FAT folder instead of a disk image (no image tools needed)
 vm-folder *args:
     cargo xtask run "$@"
