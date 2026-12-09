@@ -298,7 +298,10 @@ impl App {
             .unwrap_or((0, 0));
         if default_version > 0 {
             let e = &found.entries[groups[default][default_version]];
-            entries[default].subtitle = e.version.clone().unwrap_or_else(|| e.subtitle.clone());
+            entries[default].subtitle = e
+                .version
+                .as_deref()
+                .map_or_else(|| e.subtitle.clone(), scan::generation_detail);
         }
         let mut tools = Vec::new();
         if system::firmware_setup_supported() {

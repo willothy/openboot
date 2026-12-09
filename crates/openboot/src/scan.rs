@@ -420,11 +420,16 @@ impl VolumeScan<'_> {
                 continue;
             };
             let mut title = r.pretty_name.or(r.name).unwrap_or_else(|| f.name.clone());
+            let mut version = r.version_id;
             // Lanzaboote puts the generation in PRETTY_NAME as "<label> (<VERSION_ID>)".
-            if let Some(v) = &r.version_id
+            if let Some(v) = &version
                 && let Some(t) = title.strip_suffix(&format!(" ({v})"))
             {
                 title = t.to_string();
+                if let Some((t, v)) = lanzaboote_label(&title, v) {
+                    title = t;
+                    version = Some(v);
+                }
             }
             let id = r.id.unwrap_or_else(|| String::from("linux"));
             let os = match guess_os(&title) {
@@ -439,7 +444,7 @@ impl VolumeScan<'_> {
                         .to_string()
                 })
                 .filter(|u| !u.is_empty());
-            let detail = match (&r.version_id, uname) {
+            let detail = match (&version, uname) {
                 (Some(v), _) if v.starts_with("Generation") => generation_detail(v),
                 (_, Some(u)) => format!("Linux {}", trim_arch(&u)),
                 (Some(v), None) => format!("Version {v}"),
@@ -447,7 +452,7 @@ impl VolumeScan<'_> {
             };
             if let Some(e) = self.push(title, &detail, os, path, None) {
                 e.family = Some(id);
-                e.version = r.version_id;
+                e.version = version;
             }
         }
     }
@@ -634,8 +639,25 @@ impl VolumeScan<'_> {
     }
 }
 
+/// Splits lanzaboote's label, `NixOS Zokor 26.05.20261206.f13cc22 (Linux 6.18.67)`,
+/// into the distribution's name for the title and a version in NixOS's own form,
+/// `Generation 42 (Linux 6.18.67), built on 2026-12-08`. The kernel and release
+/// differ between generations, so leaving them in the title would split them up.
+fn lanzaboote_label(label: &str, version_id: &str) -> Option<(String, String)> {
+    let (generation, date) = version_id.split_once(", ")?;
+    if !generation.starts_with("Generation ") {
+        return None;
+    }
+    let (rest, kernel) = label.strip_suffix(')')?.rsplit_once(" (Linux ")?;
+    let name = rest.split_whitespace().next()?;
+    Some((
+        name.to_string(),
+        format!("{generation} (Linux {kernel}), built on {date}"),
+    ))
+}
+
 /// `Generation 42 · Linux 6.18.67 · 2026-12-08`, from NixOS's or lanzaboote's label.
-fn generation_detail(v: &str) -> String {
+pub fn generation_detail(v: &str) -> String {
     match version_columns(v) {
         (name, Some(details)) => format!("{name} · {details}"),
         (name, None) => name,
