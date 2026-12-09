@@ -80,14 +80,21 @@ fn efibootmgr(args: &[&str]) -> io::Result<String> {
 pub fn register(esp: &Path, loader: &str) -> io::Result<()> {
     let opts = parse_efibootmgr(&efibootmgr(&["-v"])?);
     let needle = loader.to_ascii_lowercase();
+    let relative = needle.trim_start_matches('\\');
     let existing = opts
         .entries
         .iter()
-        .find(|(_, desc)| desc.to_ascii_lowercase().contains(&needle))
-        .map(|(n, _)| n.clone());
+        .find(|(_, desc)| desc.to_ascii_lowercase().contains(relative))
+        .map(|(n, desc)| (n.clone(), desc.to_ascii_lowercase().contains(&needle)));
     let num = match existing {
-        Some(n) => n,
-        None => {
+        Some((n, true)) => n,
+        found => {
+            // Older installers registered the path without its leading backslash, which
+            // some firmware won't load; replace that option rather than add a second one.
+            if let Some((n, false)) = found {
+                efibootmgr(&["-b", &n, "-B"])?;
+                println!("removed Boot{n}, registered with a relative path");
+            }
             let (disk, part) = partition_of(esp)?;
             let disk = disk.to_string_lossy().into_owned();
             efibootmgr(&[
