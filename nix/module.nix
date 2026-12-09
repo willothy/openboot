@@ -152,7 +152,12 @@ in
       ];
 
       boot.loader.openboot.settings = {
-        timeout = mkDefault (if config.boot.loader.timeout == null then 0 else config.boot.loader.timeout);
+        # NixOS: null waits for a choice and 0 skips the menu; openboot: 0 waits and -1 skips it.
+        timeout = mkDefault (
+          if config.boot.loader.timeout == null then 0
+          else if config.boot.loader.timeout == 0 then -1
+          else config.boot.loader.timeout
+        );
         default = mkDefault "last";
         # lanzaboote also installs systemd-boot; openboot boots the UKIs directly.
         scan.hide = mkIf withLanzaboote (mkDefault [ "\\EFI\\systemd\\" ]);
