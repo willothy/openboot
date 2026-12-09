@@ -1,13 +1,13 @@
-//! Logs go to the text console until graphics take over, to a memory buffer that
-//! can be written to the ESP, and to QEMU's debugcon port when built with the
-//! `debugcon` feature.
+//! Warnings and errors go to the text console until graphics take over. Every
+//! level goes to a memory buffer that can be written to the ESP, and to QEMU's
+//! debugcon port when built with the `debugcon` feature.
 
 use alloc::string::String;
 use core::cell::UnsafeCell;
 use core::fmt::Write;
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use log::{LevelFilter, Log, Metadata, Record};
+use log::{Level, LevelFilter, Log, Metadata, Record};
 
 const CAPACITY: usize = 64 * 1024;
 
@@ -34,7 +34,7 @@ impl Log for Logger {
         if buf.len() < CAPACITY {
             let _ = writeln!(buf, "[{:5}] {}", record.level(), record.args());
         }
-        if CONSOLE.load(Ordering::Relaxed) {
+        if record.level() <= Level::Warn && CONSOLE.load(Ordering::Relaxed) {
             uefi::system::with_stdout(|out| {
                 let _ = writeln!(out, "[{:5}] {}", record.level(), record.args());
             });
