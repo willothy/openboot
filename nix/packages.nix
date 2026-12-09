@@ -52,6 +52,20 @@ in
     };
   };
 
+  openboot-splash = rustPlatform.buildRustPackage {
+    pname = "openboot-splash";
+    inherit version src;
+    cargoLock.lockFile = ../Cargo.lock;
+    cargoBuildFlags = [ "-p" "openboot-splash" ];
+    cargoTestFlags = [ "-p" "openboot-splash" ];
+
+    meta = {
+      description = "Renders a Plymouth theme that carries on from openboot's loading screen";
+      license = with lib.licenses; [ mit asl20 ];
+      mainProgram = "openboot-splash";
+    };
+  };
+
   openboot-install = rustPlatform.buildRustPackage {
     pname = "openboot-install";
     inherit version src;

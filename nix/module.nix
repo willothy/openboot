@@ -30,6 +30,19 @@ let
     ++ lib.optionals (cfg.configurationLimit != null) [ "--limit" (toString cfg.configurationLimit) ]
   );
 
+  splashSize =
+    if cfg.plymouth.resolution != null then cfg.plymouth.resolution
+    else cfg.settings.display.resolution or null;
+  splashTheme = pkgs.runCommand "openboot-plymouth-theme" { } ''
+    ${lib.getExe cfg.plymouth.package} \
+      --out $out/share/plymouth/themes/openboot \
+      --config ${configFile} \
+      ${lib.optionalString (cfg.extraFiles != { }) "--dir ${extraFiles}"} \
+      --size ${lib.escapeShellArg splashSize} \
+      --title ${lib.escapeShellArg cfg.plymouth.title} \
+      --os nixos
+  '';
+
   installer = pkgs.writeShellScript "install-openboot" ''
     set -euo pipefail
     ${lib.optionalString withLanzaboote ''
@@ -87,6 +100,50 @@ in
         Files and directories copied next to openboot on the ESP, such as
         icons (a rEFInd theme's icon directory works) or a background image.
       '';
+    };
+
+    plymouth = {
+      enable = mkEnableOption ''
+        a Plymouth theme that carries on from openboot's loading screen, so
+        the boot looks like one continuous screen with one progress bar.
+        openboot leaves its last frame up instead of fading to black, and the
+        theme starts on exactly that frame
+      '';
+
+      package = mkOption {
+        type = types.package;
+        default = self.packages.${system}.openboot-splash;
+        defaultText = lib.literalExpression "openboot.packages.\${system}.openboot-splash";
+        description = "The tool that renders the theme.";
+      };
+
+      resolution = mkOption {
+        type = types.nullOr (types.strMatching "[0-9]+x[0-9]+");
+        default = null;
+        example = "2560x1440";
+        description = ''
+          The screen's resolution, which the theme is drawn at so it matches
+          openboot pixel for pixel. Defaults to
+          {option}`boot.loader.openboot.settings.display.resolution`, which
+          must then be one.
+        '';
+      };
+
+      title = mkOption {
+        type = types.str;
+        default = config.system.nixos.distroName;
+        defaultText = lib.literalExpression "config.system.nixos.distroName";
+        description = "The title of the boot menu's NixOS tile, shown as \"Starting <title>\".";
+      };
+
+      simpledrm = mkOption {
+        type = types.bool;
+        default = true;
+        description = ''
+          Start Plymouth on the firmware's framebuffer, before the GPU's
+          driver loads, so the bar keeps moving while it does.
+        '';
+      };
     };
 
     configurationLimit = mkOption {
@@ -165,6 +222,30 @@ in
 
       boot.loader.grub.enable = mkDefault false;
     }
+
+    (mkIf cfg.plymouth.enable {
+      assertions = [
+        {
+          assertion = splashSize != null && builtins.match "[0-9]+x[0-9]+" splashSize != null;
+          message = "boot.loader.openboot.plymouth needs the screen's resolution: set boot.loader.openboot.plymouth.resolution or settings.display.resolution to WIDTHxHEIGHT.";
+        }
+      ];
+      boot.loader.openboot.settings.display.splash = true;
+      boot.plymouth = {
+        enable = true;
+        theme = "openboot";
+        themePackages = [ splashTheme ];
+        extraConfig = ''
+          DeviceScale=1
+          ${lib.optionalString cfg.plymouth.simpledrm "UseSimpledrm=1"}
+        '';
+      };
+      # Leave the last frame up until the display manager draws over it.
+      systemd.services.plymouth-quit.serviceConfig.ExecStart = [
+        ""
+        "${config.boot.plymouth.package}/bin/plymouth quit --retain-splash"
+      ];
+    })
 
     (mkIf (!withLanzaboote) {
       system.boot.loader.id = "openboot";

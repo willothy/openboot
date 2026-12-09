@@ -30,7 +30,7 @@
       nixosModules.openboot = self.nixosModules.default;
 
       checks = forAll (pkgs: {
-        inherit (self.packages.${pkgs.stdenv.hostPlatform.system}) openboot openboot-install;
+        inherit (self.packages.${pkgs.stdenv.hostPlatform.system}) openboot openboot-install openboot-splash;
       } // nixpkgs.lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") {
         vm = import ./nix/test.nix { inherit self pkgs; };
         vm-lanzaboote = import ./nix/lanzaboote-test.nix { inherit self pkgs lanzaboote; };
