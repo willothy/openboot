@@ -3,7 +3,15 @@
 //!   cargo xtask build [--release] [--arch x86_64|aarch64]
 //!   cargo xtask esp   [--release] [--demo] [--kernel PATH [--initrd PATH] [--cmdline STR]]
 //!   cargo xtask disk  [esp options]
-//!   cargo xtask run   [esp options] [--disk] [--fresh] [--res WxH|max] [--headless] [--monitor SOCKET]
+//!   cargo xtask run   [esp options] [--disk] [--fresh] [--secure-boot] [--shim] [--res WxH|max] [--headless] [--monitor SOCKET]
+//!
+//! Secure Boot (esp and run): `--secure-boot` creates test keys in target/sb,
+//! enrolls them into the VM's NVRAM, signs openboot and the demo loaders with the
+//! db key and adds an unsigned loader that must be rejected. `--shim` also boots
+//! through shim (`$SHIM_EFI`): shim is signed with db, while openboot and the demo
+//! loaders are signed only with the enrolled MOK key, exercising shim
+//! verification. Needs openssl, sbsign, virt-fw-vars and a Secure Boot OVMF
+//! (`$OVMF_SB_CODE`, `$OVMF_SB_VARS`).
 //!
 //! `run` boots the ESP in QEMU with OVMF. Firmware is found via `$OVMF_CODE` and
 //! `$OVMF_VARS`, `$OVMF_DIR`, or common distro paths. `--demo` adds copies of
@@ -32,10 +40,12 @@ struct Opts {
     monitor: Option<PathBuf>,
     disk: bool,
     fresh: bool,
+    secure_boot: bool,
+    shim: bool,
 }
 
 fn usage() -> ! {
-    eprintln!("usage: cargo xtask <build|esp|disk|run> [--release] [--arch x86_64|aarch64] [--demo] [--kernel PATH] [--initrd PATH] [--cmdline STR] [--disk] [--fresh] [--res WxH|max] [--headless] [--monitor SOCKET]");
+    eprintln!("usage: cargo xtask <build|esp|disk|run> [--release] [--arch x86_64|aarch64] [--demo] [--kernel PATH] [--initrd PATH] [--cmdline STR] [--disk] [--fresh] [--secure-boot] [--shim] [--res WxH|max] [--headless] [--monitor SOCKET]");
     exit(2)
 }
 
@@ -52,6 +62,8 @@ fn parse(args: &[String]) -> Opts {
         monitor: None,
         disk: false,
         fresh: false,
+        secure_boot: false,
+        shim: false,
     };
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -66,6 +78,11 @@ fn parse(args: &[String]) -> Opts {
             "--headless" => o.headless = true,
             "--disk" => o.disk = true,
             "--fresh" => o.fresh = true,
+            "--secure-boot" => o.secure_boot = true,
+            "--shim" => {
+                o.secure_boot = true;
+                o.shim = true;
+            }
             "--monitor" => o.monitor = Some(val().into()),
             "--res" => {
                 let v = val();
@@ -134,7 +151,24 @@ fn esp(o: &Opts, debugcon: bool) -> PathBuf {
     let esp = root().join("target").join("esp");
     let _ = fs::remove_dir_all(&esp);
     let suffix = efi_suffix(&o.arch);
-    copy(&bin, &esp.join(format!("EFI/BOOT/BOOT{}.EFI", suffix.to_uppercase())));
+    let boot = esp.join(format!("EFI/BOOT/BOOT{}.EFI", suffix.to_uppercase()));
+    let loader_key = if o.shim { Key::Mok } else { Key::Db };
+    if o.shim {
+        let shim = env::var("SHIM_EFI").unwrap_or_else(|_| {
+            eprintln!("--shim needs $SHIM_EFI pointing at an unsigned shim{suffix}.efi (`nix develop` sets it)");
+            exit(1)
+        });
+        copy(Path::new(&shim), &boot);
+        sign(&boot, Key::Db);
+        let second = esp.join(format!("EFI/BOOT/grub{suffix}.efi"));
+        copy(&bin, &second);
+        sign(&second, Key::Mok);
+    } else {
+        copy(&bin, &boot);
+        if o.secure_boot {
+            sign(&boot, Key::Db);
+        }
+    }
     let mut config = fs::read_to_string(root().join("examples/openboot.toml")).unwrap();
     if let Some((w, h)) = o.res {
         config = config.replace("resolution = \"max\"", &format!("resolution = \"{w}x{h}\""));
@@ -143,10 +177,20 @@ fn esp(o: &Opts, debugcon: bool) -> PathBuf {
     fs::write(esp.join("EFI/BOOT/openboot.toml"), config).unwrap();
 
     if o.demo {
-        for dir in ["fedora", "debian", "nixos"] {
-            copy(&bin, &esp.join(format!("EFI/{dir}/grub{suffix}.efi")));
+        let mut loaders: Vec<PathBuf> = ["fedora", "debian", "nixos"]
+            .iter()
+            .map(|dir| esp.join(format!("EFI/{dir}/grub{suffix}.efi")))
+            .collect();
+        loaders.push(esp.join("EFI/Microsoft/Boot/bootmgfw.efi"));
+        for l in &loaders {
+            copy(&bin, l);
+            if o.secure_boot {
+                sign(l, loader_key);
+            }
         }
-        copy(&bin, &esp.join("EFI/Microsoft/Boot/bootmgfw.efi"));
+        if o.secure_boot {
+            copy(&bin, &esp.join(format!("EFI/unsigned/loader{suffix}.efi")));
+        }
         let demo = root().join("xtask/demo");
         copy(&demo.join("grubx64.png"), &esp.join("EFI/debian/grubx64.png"));
         copy(&demo.join("os_fedora.png"), &esp.join("EFI/BOOT/icons/os_fedora.png"));
@@ -154,6 +198,9 @@ fn esp(o: &Opts, debugcon: bool) -> PathBuf {
     }
     if let Some(k) = &o.kernel {
         copy(k, &esp.join("vmlinuz-demo"));
+        if o.secure_boot {
+            sign(&esp.join("vmlinuz-demo"), loader_key);
+        }
         let mut entry = String::from("title Linux (xtask)\nversion demo\nsort-key linux\nlinux /vmlinuz-demo\n");
         if let Some(i) = &o.initrd {
             copy(i, &esp.join("initrd-demo.img"));
@@ -165,6 +212,76 @@ fn esp(o: &Opts, debugcon: bool) -> PathBuf {
     }
     println!("ESP assembled at {}", esp.display());
     esp
+}
+
+#[derive(Clone, Copy)]
+enum Key {
+    Pk,
+    Kek,
+    Db,
+    Mok,
+}
+
+impl Key {
+    fn name(self) -> &'static str {
+        match self {
+            Key::Pk => "PK",
+            Key::Kek => "KEK",
+            Key::Db => "db",
+            Key::Mok => "MOK",
+        }
+    }
+}
+
+/// Owner GUID recorded with the enrolled test certificates.
+const OWNER: &str = "6f9a3b0e-7d2c-4e1a-9b58-1c0d4e7a2f63";
+
+/// Returns (key, certificate) for a test signing key, creating it if needed.
+fn key(k: Key) -> (PathBuf, PathBuf) {
+    let dir = root().join("target/sb");
+    let (key, crt) = (dir.join(format!("{}.key", k.name())), dir.join(format!("{}.crt", k.name())));
+    if !key.exists() || !crt.exists() {
+        fs::create_dir_all(&dir).unwrap();
+        run(Command::new("openssl")
+            .args(["req", "-new", "-x509", "-newkey", "rsa:2048", "-nodes", "-sha256", "-days", "3650"])
+            .args(["-subj", &format!("/CN=openboot test {}/", k.name())])
+            .arg("-keyout")
+            .arg(&key)
+            .arg("-out")
+            .arg(&crt)
+            .stderr(std::process::Stdio::null()));
+    }
+    (key, crt)
+}
+
+fn sign(path: &Path, k: Key) {
+    let (key, crt) = key(k);
+    let signed = path.with_extension("signed");
+    run(Command::new("sbsign")
+        .arg("--key")
+        .arg(&key)
+        .arg("--cert")
+        .arg(&crt)
+        .arg("--output")
+        .arg(&signed)
+        .arg(path)
+        .stderr(std::process::Stdio::null()));
+    fs::rename(&signed, path).unwrap();
+}
+
+/// NVRAM with the test PK, KEK and db enrolled (and MOK for shim), Secure Boot on.
+fn secure_vars(template: &Path, out: &Path, mok: bool) {
+    let cert = |k| key(k).1;
+    let mut cmd = Command::new("virt-fw-vars");
+    cmd.arg("--input").arg(template).arg("--output").arg(out);
+    cmd.args(["--set-pk", OWNER]).arg(cert(Key::Pk));
+    cmd.args(["--add-kek", OWNER]).arg(cert(Key::Kek));
+    cmd.args(["--add-db", OWNER]).arg(cert(Key::Db));
+    if mok {
+        cmd.args(["--add-mok", OWNER]).arg(cert(Key::Mok));
+    }
+    cmd.arg("--sb");
+    run(cmd.stdout(std::process::Stdio::null()));
 }
 
 fn dir_size(p: &Path) -> u64 {
@@ -237,10 +354,27 @@ fn firmware(arch: &str) -> (PathBuf, PathBuf) {
 
 fn qemu(o: &Opts) {
     let esp = esp(o, true);
-    let (code, vars_template) = firmware(&o.arch);
-    let vars = root().join("target").join(format!("vars-{}.fd", o.arch));
-    if o.fresh {
+    let (code, vars_template) = if o.secure_boot {
+        match (env::var("OVMF_SB_CODE"), env::var("OVMF_SB_VARS")) {
+            (Ok(c), Ok(v)) => (PathBuf::from(c), PathBuf::from(v)),
+            _ => {
+                eprintln!("--secure-boot needs $OVMF_SB_CODE and $OVMF_SB_VARS (`nix develop` sets them)");
+                exit(1)
+            }
+        }
+    } else {
+        firmware(&o.arch)
+    };
+    let vars = root().join("target").join(format!(
+        "vars-{}{}.fd",
+        o.arch,
+        if o.shim { "-shim" } else if o.secure_boot { "-sb" } else { "" }
+    ));
+    if o.fresh || (o.secure_boot && !vars.exists()) {
         let _ = fs::remove_file(&vars);
+        if o.secure_boot {
+            secure_vars(&vars_template, &vars, o.shim);
+        }
     }
     if !vars.exists() {
         copy(&vars_template, &vars);
@@ -254,7 +388,11 @@ fn qemu(o: &Opts) {
     if o.arch == "aarch64" {
         cmd.args(["-machine", "virt", "-cpu", "max", "-device", "ramfb", "-device", "qemu-xhci", "-device", "usb-kbd"]);
     } else {
-        cmd.args(["-machine", "q35"]);
+        if o.secure_boot {
+            cmd.args(["-machine", "q35,smm=on", "-global", "driver=cfi.pflash01,property=secure,value=on"]);
+        } else {
+            cmd.args(["-machine", "q35"]);
+        }
         if Path::new("/dev/kvm").exists() {
             cmd.args(["-enable-kvm", "-cpu", "host"]);
         }
