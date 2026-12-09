@@ -1,0 +1,34 @@
+# openboot configuration. Place next to the openboot binary, e.g.
+# \EFI\openboot\openboot.toml. Every key is optional.
+
+# Seconds before the default entry boots. 0 waits forever; -1 boots immediately
+# (hold any key during startup to get the menu).
+timeout = 5
+
+# "last" remembers the previous choice. Also accepts a 1-based index or a
+# substring of an entry's title or path, e.g. "Windows".
+default = "last"
+
+# Write \EFI\openboot\openboot.log before each boot, for debugging.
+log = false
+
+[display]
+resolution = "max"     # "max", "keep", or e.g. "2560x1440"
+# scale = 1.5          # UI scale; derived from the vertical resolution if unset
+animations = true
+accent = "#8aa4ff"
+clock = true
+
+[scan]
+sources = ["bls", "uki", "loaders", "kernels", "fallback"]
+drivers = true         # load drivers from drivers\ and drivers_x64\ (e.g. ext4, btrfs)
+hide = []              # e.g. ["Fallback", "\\EFI\\ubuntu\\mmx64.efi"]
+
+# Manual entries appear before scanned ones.
+# [[entry]]
+# title = "Arch Linux (fallback initramfs)"
+# volume = "ARCH_ROOT"            # volume label; defaults to openboot's own volume
+# loader = '\boot\vmlinuz-linux'
+# initrd = ['\boot\intel-ucode.img', '\boot\initramfs-linux-fallback.img']
+# options = "root=LABEL=ARCH_ROOT rw quiet"
+# icon = "arch"
