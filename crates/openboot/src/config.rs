@@ -41,7 +41,7 @@ pub struct Display {
     pub clock: bool,
     /// Directory of PNG icons (rEFInd theme names work), relative to openboot's directory.
     pub icons: String,
-    /// Put transparent icons on a tile; when false they are drawn bare.
+    /// Put icons on app-style tiles instead of drawing them bare.
     pub icon_backdrop: bool,
     /// PNG drawn behind the menu, scaled to cover the screen.
     pub background: Option<String>,
@@ -112,7 +112,7 @@ impl Default for Display {
             accent: None,
             clock: true,
             icons: String::from("icons"),
-            icon_backdrop: true,
+            icon_backdrop: false,
             background: None,
             background_dim: 0.35,
         }

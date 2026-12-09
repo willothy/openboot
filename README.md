@@ -19,7 +19,7 @@ zero-config dual boot) and pairs it with a smooth, resolution-independent UI.
   detection.
 - **PNG artwork.** Icons per entry, tool icons and a background image, found
   the way rEFInd finds them, so existing rEFInd themes work. Images are scaled
-  with proper filtering, and transparent icons sit on a tile or are drawn bare.
+  with proper filtering and drawn bare, rEFInd style (or on app-style tiles).
 - **Secure Boot.** Signed with your keys or started by shim. Under shim, loaders
   and kernels signed with a MOK or vendor key are verified by shim; everything
   else goes through the firmware's own checks. Ships an SBAT section, and shows
@@ -94,7 +94,7 @@ Icons are looked up in this order:
 4. the built-in icons: 34 OS logos from the MIT-licensed
    [Catppuccin rEFInd theme](https://github.com/catppuccin/refind) (Mocha),
    compiled in so common systems get an icon with nothing on the ESP
-5. a generated monogram tile
+5. the first letter of the name
 
 Tools use `func_reset.png`, `func_shutdown.png` and `func_firmware.png`.
 `[display] background` sets a wallpaper. Copying a rEFInd theme's `icons/`
