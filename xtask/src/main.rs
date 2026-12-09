@@ -15,8 +15,7 @@
 //!
 //! `run` boots the ESP in QEMU with OVMF. Firmware is found via `$OVMF_CODE` and
 //! `$OVMF_VARS`, `$OVMF_DIR`, or common distro paths. `--demo` adds copies of
-//! openboot as fake vendor loaders so there is something to choose from, plus
-//! sample icons (a theme icon, a beside-the-loader icon and a tool icon);
+//! openboot as fake vendor loaders so there is something to choose from;
 //! `--kernel` adds a BLS entry for a real EFI-stub kernel. `--disk` boots from a
 //! GPT disk image with a FAT32 ESP (needs sgdisk, mkfs.vfat and mcopy) instead of
 //! QEMU's virtual FAT folder, so device paths look like real hardware. `--fresh`
@@ -191,10 +190,6 @@ fn esp(o: &Opts, debugcon: bool) -> PathBuf {
         if o.secure_boot {
             copy(&bin, &esp.join(format!("EFI/unsigned/loader{suffix}.efi")));
         }
-        let demo = root().join("xtask/demo");
-        copy(&demo.join("grubx64.png"), &esp.join("EFI/debian/grubx64.png"));
-        copy(&demo.join("os_fedora.png"), &esp.join("EFI/BOOT/icons/os_fedora.png"));
-        copy(&demo.join("func_shutdown.png"), &esp.join("EFI/BOOT/icons/func_shutdown.png"));
     }
     if let Some(k) = &o.kernel {
         copy(k, &esp.join("vmlinuz-demo"));
