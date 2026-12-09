@@ -33,6 +33,10 @@ pub struct Entry {
     pub title: String,
     pub subtitle: String,
     pub icon: Icon,
+    /// Bootable versions of this entry, newest first, e.g. NixOS generations.
+    /// With more than one, the first boots by default and the rest are offered in
+    /// a submenu.
+    pub versions: Vec<String>,
     /// Artwork replacing the monogram. Opaque images fill the tile; images with
     /// transparency are drawn as a logo on a neutral tile (or bare, see `Config`).
     pub image: Option<Image>,
@@ -92,12 +96,14 @@ pub enum Input {
     Escape,
     Home,
     End,
+    /// Opens the versions submenu (Tab, F2 or Insert).
+    Options,
     Char(char),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
-    Boot(usize),
+    Boot { entry: usize, version: usize },
     Tool(Tool),
 }
 
@@ -210,6 +216,10 @@ struct Metrics {
     brand_size: u16,
     header_y: i32,
     lock_size: i32,
+    sub_row: i32,
+    sub_w: i32,
+    sub_top: i32,
+    sub_bottom: i32,
     progress_w: i32,
     progress_h: i32,
 }
@@ -223,7 +233,6 @@ impl Metrics {
         let row_y = (h as f32 * 0.40) as i32 - tile / 2;
         let title_y = row_y + tile + px(84.0);
         let tool_d = px(58.0);
-        let _ = w;
         Self {
             s,
             margin: px(72.0),
@@ -255,6 +264,10 @@ impl Metrics {
             brand_size: pt(18.0),
             header_y: px(52.0),
             lock_size: px(22.0),
+            sub_row: px(44.0),
+            sub_w: px(960.0).min(w - 2 * px(72.0)),
+            sub_top: title_y + px(30.0),
+            sub_bottom: h - px(110.0),
             progress_w: px(320.0),
             progress_h: px(6.0).max(3),
         }
@@ -303,6 +316,7 @@ struct Masks {
     tool_plate: Mask,
     tool_glyphs: Vec<Mask>,
     lock: Option<Mask>,
+    sub_plate: Mask,
     bar: Mask,
     progress: Mask,
 }
@@ -326,6 +340,7 @@ impl Masks {
                 .map(|t| icons::render(t.tool.glyph(), m.tool_icon, (2.2 * m.s).max(1.5)))
                 .collect(),
             lock: None,
+            sub_plate: Mask::rounded_rect(m.sub_w, m.sub_row, m.px(12.0)),
             bar: Mask::rounded_rect(m.bar_w, m.bar_h, m.bar_h / 2),
             progress: Mask::rounded_rect(m.progress_w, m.progress_h, m.progress_h / 2),
         }
@@ -381,6 +396,7 @@ enum Kind {
     ToolRing { x: i32, y: i32, alpha: u32 },
     ToolPlate { x: i32, y: i32, alpha: u32 },
     Lock { x: i32, y: i32, alpha: u32 },
+    SubPlate { x: i32, y: i32, alpha: u32 },
     Text { weight: Weight, size: u16, x: i32, baseline: i32, text: String, color: u32, alpha: u32 },
     Bar { kind: BarKind, x: i32, y: i32, fill: i32, alpha: u32 },
 }
@@ -444,6 +460,14 @@ pub struct Ui {
     label: Label,
     label_prev: Label,
     label_at: f32,
+
+    /// The open versions submenu: (entry, selected version).
+    sub: Option<(usize, usize)>,
+    /// Entry whose submenu is shown, kept while it fades out.
+    sub_entry: usize,
+    sub_open: Spring,
+    sub_y: Spring,
+    sub_scroll: Spring,
 
     countdown: Option<(f32, f32)>,
     countdown_cancelled: Option<f32>,
@@ -520,6 +544,11 @@ impl Ui {
             label,
             label_prev: Label::None,
             label_at: now - 10.0,
+            sub: None,
+            sub_entry: 0,
+            sub_open: Spring::new(0.0, omega),
+            sub_y: Spring::new(0.0, omega * 1.1),
+            sub_scroll: Spring::new(0.0, omega),
             countdown,
             countdown_cancelled: None,
             notice: None,
@@ -627,6 +656,15 @@ impl Ui {
             f.set((self.row == Row::Tools && i == self.tool_sel) as u32 as f32);
         }
         self.entries_active.set((self.row == Row::Entries) as u32 as f32);
+        self.sub_open.set(self.sub.is_some() as u32 as f32);
+        if let Some((e, v)) = self.sub {
+            let m = self.m;
+            let n = self.entries[e].versions.len() as i32;
+            let visible = ((m.sub_bottom - m.sub_top) / m.sub_row).max(1);
+            let first = (v as i32 - visible / 2).clamp(0, (n - visible).max(0));
+            self.sub_y.set((v as i32 * m.sub_row) as f32);
+            self.sub_scroll.set((first * m.sub_row) as f32);
+        }
         let label = if self.entries.is_empty() { Label::None } else { Label::Entry(self.sel) };
         if label != self.label {
             self.label_prev = self.label;
@@ -646,6 +684,20 @@ impl Ui {
             return None;
         }
         self.cancel_countdown();
+        if let Some((e, v)) = self.sub {
+            let nv = self.entries[e].versions.len();
+            match input {
+                Input::Up if v > 0 => self.sub = Some((e, v - 1)),
+                Input::Down if v + 1 < nv => self.sub = Some((e, v + 1)),
+                Input::Home => self.sub = Some((e, 0)),
+                Input::End => self.sub = Some((e, nv.saturating_sub(1))),
+                Input::Enter => return Some(Action::Boot { entry: e, version: v }),
+                Input::Escape | Input::Options | Input::Left | Input::Right => self.sub = None,
+                _ => {}
+            }
+            self.retarget();
+            return None;
+        }
         let n = self.entries.len();
         let nt = self.tools.len();
         match (self.row, input) {
@@ -654,7 +706,13 @@ impl Ui {
             (Row::Entries, Input::Home) => self.sel = 0,
             (Row::Entries, Input::End) => self.sel = n.saturating_sub(1),
             (Row::Entries, Input::Down) if nt > 0 => self.row = Row::Tools,
-            (Row::Entries, Input::Enter) if n > 0 => return Some(Action::Boot(self.sel)),
+            (Row::Entries, Input::Enter) if n > 0 => return Some(Action::Boot { entry: self.sel, version: 0 }),
+            (Row::Entries, Input::Options) if self.entries.get(self.sel).is_some_and(|e| e.versions.len() > 1) => {
+                self.sub = Some((self.sel, 0));
+                self.sub_entry = self.sel;
+                self.sub_y.snap(0.0);
+                self.sub_scroll.snap(0.0);
+            }
             (Row::Tools, Input::Left) if self.tool_sel > 0 => self.tool_sel -= 1,
             (Row::Tools, Input::Right) if self.tool_sel + 1 < nt => self.tool_sel += 1,
             (Row::Tools, Input::Home) => self.tool_sel = 0,
@@ -667,7 +725,7 @@ impl Ui {
                     self.row = Row::Entries;
                     self.sel = i;
                     self.retarget();
-                    return Some(Action::Boot(i));
+                    return Some(Action::Boot { entry: i, version: 0 });
                 }
             }
             _ => {}
@@ -691,6 +749,9 @@ impl Ui {
                 &mut self.tool_ring_x,
                 &mut self.entries_active,
                 &mut self.progress_shown,
+                &mut self.sub_open,
+                &mut self.sub_y,
+                &mut self.sub_scroll,
             ])
         {
             s.step(dt);
@@ -712,7 +773,7 @@ impl Ui {
             && !self.is_booting()
         {
             self.countdown = None;
-            return Some(Action::Boot(self.sel));
+            return Some(Action::Boot { entry: self.sel, version: 0 });
         }
         None
     }
@@ -724,13 +785,14 @@ impl Ui {
             || self.now - self.label_at < LABEL_IN.max(LABEL_OUT)
             || self.notice.is_some()
             || self.focus.iter().chain(&self.tool_focus).any(|s| !s.settled())
-            || [&self.ring_x, &self.scroll, &self.tool_ring_x, &self.entries_active]
+            || [&self.ring_x, &self.scroll, &self.tool_ring_x, &self.entries_active, &self.sub_open, &self.sub_y, &self.sub_scroll]
                 .iter()
                 .any(|s| !s.settled())
     }
 
     pub fn begin_boot(&mut self, entry: usize) {
         self.cancel_countdown();
+        self.sub = None;
         self.row = Row::Entries;
         self.sel = entry;
         self.retarget();
@@ -888,6 +950,8 @@ impl Ui {
         }
 
         let title_alpha = chrome * lerp(0.55, 1.0, active);
+        let open = self.sub_open.value.clamp(0.0, 1.0);
+        let closed = 1.0 - open;
         let text_w = self.w - 2 * m.margin;
         let label_in = ease_out_cubic(progress(now, self.label_at, LABEL_IN));
         let label_out = 1.0 - ease_out_cubic(progress(now, self.label_at, LABEL_OUT));
@@ -917,13 +981,17 @@ impl Ui {
                     let (t, s) = (e.title.clone(), e.subtitle.clone());
                     let dy = dy as i32;
                     self.push_centered(&mut nodes, 12, Weight::SemiBold, m.title_size, m.title_y + dy, &t, self.cfg.theme.text, a * title_alpha, text_w);
-                    self.push_centered(&mut nodes, 13, Weight::Regular, m.subtitle_size, m.subtitle_y + dy, &s, self.cfg.theme.text_dim, a * title_alpha, text_w);
+                    self.push_centered(&mut nodes, 13, Weight::Regular, m.subtitle_size, m.subtitle_y + dy, &s, self.cfg.theme.text_dim, a * title_alpha * closed, text_w);
                 }
             }
             if self.entries.is_empty() {
                 self.push_centered(&mut nodes, 12, Weight::SemiBold, m.title_size, m.title_y, "No boot entries found", self.cfg.theme.text, chrome, text_w);
                 self.push_centered(&mut nodes, 13, Weight::Regular, m.subtitle_size, m.subtitle_y, "Check openboot.conf and filesystem drivers", self.cfg.theme.text_dim, chrome, text_w);
             }
+        }
+
+        if open > 0.0 && boot.is_none() {
+            self.push_submenu(&mut nodes, open * chrome);
         }
 
         let cd_alpha = match (self.countdown, self.countdown_cancelled) {
@@ -956,11 +1024,11 @@ impl Ui {
         if let Some((msg, at)) = &self.notice {
             let a = ease_out_cubic(progress(now, *at, 0.2)) * (1.0 - ease_out_cubic(progress(now, *at + NOTICE - 0.4, 0.4)));
             let msg = msg.clone();
-            self.push_centered(&mut nodes, 16, Weight::SemiBold, m.subtitle_size, m.countdown_y + m.px(48.0), &msg, hex(0xff8a8a), a * others, text_w);
+            self.push_centered(&mut nodes, 16, Weight::SemiBold, m.subtitle_size, m.countdown_y + m.px(48.0), &msg, hex(0xff8a8a), a * others * closed, text_w);
         }
 
         let tools_left = self.tools_left();
-        let tool_alpha = chrome;
+        let tool_alpha = chrome * closed;
         let tr = m.tool_d + 2 * m.tool_pad;
         let tool_ring_x = tools_left + self.tool_ring_x.value as i32 - m.tool_pad;
         let tool_ring_y = m.tool_y - m.tool_pad;
@@ -1012,13 +1080,61 @@ impl Ui {
                 kind: Kind::Lock { x, y, alpha },
             });
         }
-        let hint = match self.row {
-            Row::Entries => "←  →  Choose        Enter  Boot        ↓  System",
-            Row::Tools => "←  →  Choose        Enter  Select        ↑  Back",
+        let has_versions = self.entries.get(self.sel).is_some_and(|e| e.versions.len() > 1);
+        let hint = match (self.row, self.sub.is_some()) {
+            (_, true) => "↑  ↓  Choose        Enter  Boot        Esc  Back",
+            (Row::Entries, false) if has_versions => "←  →  Choose        Enter  Boot        Tab  Versions        ↓  System",
+            (Row::Entries, false) => "←  →  Choose        Enter  Boot        ↓  System",
+            (Row::Tools, false) => "←  →  Choose        Enter  Select        ↑  Back",
         };
         self.push_centered(&mut nodes, 32, Weight::Regular, m.hint_size, m.hint_y, hint, self.cfg.theme.text_dim, chrome * 0.5, text_w);
 
         nodes
+    }
+
+    fn push_submenu(&mut self, nodes: &mut Vec<Node>, alpha: f32) {
+        let m = self.m;
+        let e = self.sub_entry;
+        let versions = self.entries[e].versions.clone();
+        let sel = self.sub.map(|(_, v)| v);
+        let scroll = self.sub_scroll.value;
+        let slide = (1.0 - alpha) * 12.0 * m.s;
+        let x = (self.w - m.sub_w) / 2;
+        let n = versions.len();
+        let row = m.sub_row as f32;
+        let bottom = m.sub_top as f32 + (((m.sub_bottom - m.sub_top) / m.sub_row).max(1) * m.sub_row) as f32;
+        // Rows fade out past the edges; the outermost visible row is dimmed when more lie beyond it.
+        let edge = |i: usize, top: f32| -> f32 {
+            let from_top = (top - m.sub_top as f32) / row;
+            let from_bottom = (bottom - top - row) / row;
+            let t = if i == 0 { 1.0 } else { 0.4 + 0.6 * from_top };
+            let b = if i + 1 == n { 1.0 } else { 0.4 + 0.6 * from_bottom };
+            t.min(b).min(1.0 + from_top).min(1.0 + from_bottom).clamp(0.0, 1.0)
+        };
+        let plate_top = m.sub_top as f32 + self.sub_y.value - scroll + slide;
+        let plate_alpha = match sel {
+            Some(v) => alpha_f(alpha * edge(v, plate_top)),
+            None => 0,
+        };
+        if plate_alpha > 0 {
+            let y = plate_top as i32;
+            nodes.push(Node {
+                bbox: Rect::new(x, y, m.sub_w, m.sub_row),
+                key: Key::new().add(40).add(y).add(plate_alpha).0,
+                kind: Kind::SubPlate { x, y, alpha: plate_alpha },
+            });
+        }
+        let size = m.subtitle_size + m.px(1.0) as u16;
+        let baseline_in_row = m.sub_row / 2 + size as i32 * 36 / 100;
+        for (i, label) in versions.iter().enumerate() {
+            let top = m.sub_top as f32 + (i as i32 * m.sub_row) as f32 - scroll + slide;
+            let a = alpha * edge(i, top);
+            if a <= 0.0 {
+                continue;
+            }
+            let color = if sel == Some(i) { self.cfg.theme.text } else { self.cfg.theme.text_dim };
+            self.push_centered(nodes, 41, Weight::Regular, size, top as i32 + baseline_in_row, label, color, a, m.sub_w - m.px(48.0));
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1194,6 +1310,9 @@ impl Painter<'_> {
             }
             Kind::ToolRing { x, y, alpha } => {
                 self.frame.draw_mask(&mk.tool_ring, x, y, self.theme.accent, alpha);
+            }
+            Kind::SubPlate { x, y, alpha } => {
+                self.frame.draw_mask(&mk.sub_plate, x, y, self.theme.text, mul8(alpha, 26));
             }
             Kind::Lock { x, y, alpha } => {
                 if let Some(g) = &mk.lock {

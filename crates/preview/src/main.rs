@@ -21,6 +21,7 @@ fn entry(id: &str, title: &str, subtitle: &str) -> Entry {
         title: title.into(),
         subtitle: subtitle.into(),
         icon: catalog::icon(id, title),
+        versions: Vec::new(),
         image: None,
     }
 }
@@ -133,6 +134,14 @@ fn main() {
     let art = Image::decode_png(&art_png()).expect("art png");
     let mut entries = entries;
     entries[2].image = Some(logo.clone());
+    entries[2].versions = (30..=42)
+        .rev()
+        .flat_map(|g| {
+            let day = 10 + g - 30;
+            let base = format!("Generation {g}, 2026-11-{day:02} 14:{:02}", g + 3);
+            if g == 41 { vec![base.clone(), format!("Generation {g}-gaming, 2026-11-{day:02} 14:{:02}", g + 3)] } else { vec![base] }
+        })
+        .collect();
     entries[3].image = Some(art.clone());
     let typo = Typography::new(REGULAR, SEMIBOLD).expect("fonts");
     let t0 = Instant::now();
@@ -173,6 +182,21 @@ fn main() {
     sim.ui.notify("Failed to start loader: Security Violation".into());
     sim.run_until(3.9);
     shot(&sim, "06-notice");
+
+    sim.ui.handle(Input::Right);
+    sim.run_until(4.6);
+    sim.ui.handle(Input::Options);
+    sim.run_until(4.75);
+    shot(&sim, "06b-submenu-opening");
+    sim.run_until(5.3);
+    shot(&sim, "06c-submenu");
+    for _ in 0..9 {
+        sim.ui.handle(Input::Down);
+    }
+    sim.run_until(6.2);
+    shot(&sim, "06d-submenu-scrolled");
+    sim.ui.handle(Input::Escape);
+    sim.run_until(6.9);
 
     sim.ui.begin_boot(sim.ui.selected());
     for i in 0..10 {
