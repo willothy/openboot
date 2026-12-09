@@ -54,6 +54,7 @@ pkgs.testers.runNixOSTest {
       assert "Current Entry: nixos-generation-1-" in status, status
       boot_log = machine.succeed("cat /boot/EFI/openboot/openboot.log")
       assert "secure boot: enabled" in boot_log, boot_log
-      assert "booting NixOS" in boot_log, boot_log
+      # The title is the distribution alone; the kernel and generation go in the version.
+      assert "booting NixOS (" in boot_log, boot_log
     '';
 }
