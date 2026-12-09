@@ -39,6 +39,14 @@ pub struct Display {
     pub animations: bool,
     pub accent: Option<String>,
     pub clock: bool,
+    /// Directory of PNG icons (rEFInd theme names work), relative to openboot's directory.
+    pub icons: String,
+    /// Put transparent icons on a tile; when false they are drawn bare.
+    pub icon_backdrop: bool,
+    /// PNG drawn behind the menu, scaled to cover the screen.
+    pub background: Option<String>,
+    /// Darkening applied to the background image, 0.0 to 1.0.
+    pub background_dim: f32,
 }
 
 #[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
@@ -72,7 +80,7 @@ pub struct ManualEntry {
     #[serde(default)]
     pub initrd: Vec<String>,
     pub options: Option<String>,
-    /// Icon id, such as `"arch"` or `"windows"`.
+    /// Icon id such as `"arch"`, or a path to a PNG.
     pub icon: Option<String>,
 }
 
@@ -103,6 +111,10 @@ impl Default for Display {
             animations: true,
             accent: None,
             clock: true,
+            icons: String::from("icons"),
+            icon_backdrop: true,
+            background: None,
+            background_dim: 0.35,
         }
     }
 }

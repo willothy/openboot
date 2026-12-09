@@ -30,6 +30,8 @@ pub struct BootEntry {
     pub path: String,
     /// Load options passed to the image, e.g. a kernel command line.
     pub options: Option<String>,
+    /// Explicit PNG icon, from a manual entry.
+    pub icon_path: Option<String>,
 }
 
 impl BootEntry {
@@ -142,14 +144,20 @@ fn manual(volumes: &mut [Volume], origin: &Origin, m: &ManualEntry) -> Option<(B
     let path = backslashes(&m.loader);
     let mut opts: Vec<String> = m.initrd.iter().map(|i| format!("initrd={}", backslashes(i))).collect();
     opts.extend(m.options.clone());
+    let icon_path = m.icon.clone().filter(|i| i.to_ascii_lowercase().ends_with(".png"));
+    let os = match (&m.icon, &icon_path) {
+        (Some(id), None) => id.clone(),
+        _ => guess_os(&m.title),
+    };
     Some((
         BootEntry {
             title: m.title.clone(),
             subtitle: format!("{} · {}", file_name(&path), display_label(&vol.label)),
-            os: m.icon.clone().unwrap_or_else(|| guess_os(&m.title)),
+            os,
             device: vol.handle,
             path,
             options: (!opts.is_empty()).then(|| opts.join(" ")),
+            icon_path,
         },
         vol.label.clone(),
     ))
@@ -184,6 +192,7 @@ impl VolumeScan<'_> {
             device: self.vol.handle,
             path,
             options,
+            icon_path: None,
         });
     }
 

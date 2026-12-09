@@ -3,6 +3,7 @@
 
 extern crate alloc;
 
+mod art;
 mod clock;
 mod config;
 mod display;
@@ -26,6 +27,7 @@ use uefi::boot;
 use uefi::prelude::*;
 use uefi::runtime::ResetType;
 
+use crate::art::Art;
 use crate::clock::Clock;
 use crate::config::{Config, DefaultEntry};
 use crate::display::Display;
@@ -66,7 +68,7 @@ fn main() -> Status {
         return text_fallback(&found, default, &cfg, &origin);
     };
     logger::graphics_started();
-    let mut app = App::new(display, &found, default, &cfg);
+    let mut app = App::new(display, &found, default, &cfg, &origin);
     if let Some(e) = cfg_error {
         app.ui.notify(e);
     }
@@ -105,12 +107,12 @@ fn default_index(cfg: &Config, found: &Found) -> usize {
     pick.filter(|&i| i < entries.len()).unwrap_or(0)
 }
 
-fn ui_entry(e: &BootEntry) -> ui::Entry {
+fn ui_entry(e: &BootEntry, art: &mut Art) -> ui::Entry {
     ui::Entry {
         title: e.title.clone(),
         subtitle: e.subtitle.clone(),
         icon: catalog::icon(&e.os, &e.title),
-        image: None,
+        image: art.entry(e),
     }
 }
 
@@ -185,11 +187,12 @@ struct App {
 }
 
 impl App {
-    fn new(display: Display, found: &Found, default: usize, cfg: &Config) -> Self {
+    fn new(display: Display, found: &Found, default: usize, cfg: &Config, origin: &Origin) -> Self {
         let clock = Clock::new();
         let (w, h) = display.size();
         let typo = Typography::new(REGULAR, SEMIBOLD).expect("bundled fonts are valid");
-        let entries: Vec<ui::Entry> = found.entries.iter().map(ui_entry).collect();
+        let mut art = Art::new(origin, &cfg.display.icons);
+        let entries: Vec<ui::Entry> = found.entries.iter().map(|e| ui_entry(e, &mut art)).collect();
         let mut tools = Vec::new();
         if system::firmware_setup_supported() {
             tools.push(Tool::Firmware);
@@ -201,16 +204,22 @@ impl App {
         if let Some(c) = cfg.display.accent.as_deref().and_then(openboot_gfx::color::parse_hex) {
             theme.accent = c;
         }
+        theme.wallpaper = cfg.display.background.as_deref().and_then(|p| art.background(p));
+        theme.wallpaper_dim = (cfg.display.background_dim.clamp(0.0, 1.0) * 255.0) as u32;
         let ui_cfg = ui::Config {
             timeout: (cfg.timeout > 0).then_some(cfg.timeout as f32),
             default,
             animations: cfg.display.animations,
             scale: cfg.display.scale,
             theme,
+            icon_backdrop: cfg.display.icon_backdrop,
             ..ui::Config::default()
         };
         let t0 = clock.micros();
-        let tools = tools.into_iter().map(Into::into).collect();
+        let tools = tools
+            .into_iter()
+            .map(|tool| ui::ToolButton { tool, image: art.tool(tool) })
+            .collect();
         let mut ui = Ui::new(w, h, typo, entries, tools, ui_cfg, clock.now());
         log::info!("ui ready in {} ms", (clock.micros() - t0) / 1000);
         if cfg.display.clock {

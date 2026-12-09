@@ -18,6 +18,14 @@ resolution = "max"     # "max", "keep", or e.g. "2560x1440"
 animations = true
 accent = "#8aa4ff"
 clock = true
+# PNG icons, relative to openboot's directory. rEFInd theme names work:
+# os_<id>.png (os_arch.png, os_win.png, ...) and func_reset.png,
+# func_shutdown.png, func_firmware.png. A PNG beside a loader
+# (\EFI\fedora\grubx64.png) or kernel (\vmlinuz-linux.png) wins over the theme.
+icons = "icons"
+icon_backdrop = true   # put transparent icons on a tile; false draws them bare
+# background = "background.png"
+background_dim = 0.35  # darken the background image, 0.0 to 1.0
 
 [scan]
 sources = ["bls", "uki", "loaders", "kernels", "fallback"]
@@ -31,4 +39,4 @@ hide = []              # e.g. ["Fallback", "\\EFI\\ubuntu\\mmx64.efi"]
 # loader = '\boot\vmlinuz-linux'
 # initrd = ['\boot\intel-ucode.img', '\boot\initramfs-linux-fallback.img']
 # options = "root=LABEL=ARCH_ROOT rw quiet"
-# icon = "arch"
+# icon = "arch"                   # icon id, or a PNG path such as "icons/arch-alt.png"
