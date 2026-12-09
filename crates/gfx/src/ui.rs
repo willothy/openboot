@@ -1,0 +1,1048 @@
+//! The boot menu scene.
+//!
+//! Each frame the scene is laid out into a list of [`Node`]s. A node's key
+//! captures everything that affects its pixels, so comparing keys and bounds
+//! against the previous frame yields the damaged regions. Only those regions
+//! are repainted (background copy plus every node touching them) and handed
+//! back for presentation, which keeps 4K panels smooth on a software renderer.
+
+use alloc::format;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+
+use crate::anim::{ease_in_out_cubic, ease_out_cubic, lerp, progress, Spring};
+use crate::background::{self, Glow};
+use crate::canvas::Canvas;
+use crate::color::{alpha_f, hex, mul8};
+use crate::geom::{coalesce, Rect};
+use crate::icons;
+use crate::mask::Mask;
+use crate::text::{Typography, Weight};
+
+#[derive(Clone, Debug)]
+pub struct Icon {
+    pub monogram: String,
+    pub top: u32,
+    pub bottom: u32,
+}
+
+#[derive(Clone, Debug)]
+pub struct Entry {
+    pub title: String,
+    pub subtitle: String,
+    pub icon: Icon,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Tool {
+    Firmware,
+    Restart,
+    Shutdown,
+}
+
+impl Tool {
+    pub fn label(self) -> &'static str {
+        match self {
+            Tool::Firmware => "Firmware Settings",
+            Tool::Restart => "Restart",
+            Tool::Shutdown => "Shut Down",
+        }
+    }
+
+    fn glyph(self) -> icons::Glyph {
+        match self {
+            Tool::Firmware => icons::Glyph::Firmware,
+            Tool::Restart => icons::Glyph::Restart,
+            Tool::Shutdown => icons::Glyph::Power,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Input {
+    Left,
+    Right,
+    Up,
+    Down,
+    Enter,
+    Escape,
+    Home,
+    End,
+    Char(char),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    Boot(usize),
+    Tool(Tool),
+}
+
+#[derive(Clone, Debug)]
+pub struct Theme {
+    pub bg_top: u32,
+    pub bg_bottom: u32,
+    pub glows: Vec<Glow>,
+    pub accent: u32,
+    pub text: u32,
+    pub text_dim: u32,
+}
+
+impl Default for Theme {
+    fn default() -> Self {
+        Self {
+            bg_top: hex(0x141828),
+            bg_bottom: hex(0x06070c),
+            glows: vec![
+                Glow {
+                    cx: 180,
+                    cy: 80,
+                    radius: 900,
+                    color: hex(0x3b4fd8),
+                    strength: 70,
+                },
+                Glow {
+                    cx: 880,
+                    cy: 980,
+                    radius: 800,
+                    color: hex(0x7a3bd8),
+                    strength: 50,
+                },
+            ],
+            accent: hex(0x8aa4ff),
+            text: hex(0xf3f5fb),
+            text_dim: hex(0x9098ad),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Config {
+    pub brand: String,
+    /// Seconds before the default entry boots; `None` waits forever.
+    pub timeout: Option<f32>,
+    pub default: usize,
+    pub animations: bool,
+    /// UI scale; `None` derives it from the vertical resolution.
+    pub scale: Option<f32>,
+    pub theme: Theme,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            brand: String::from("openboot"),
+            timeout: Some(5.0),
+            default: 0,
+            animations: true,
+            scale: None,
+            theme: Theme::default(),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Metrics {
+    s: f32,
+    margin: i32,
+    tile: i32,
+    radius: i32,
+    gap: i32,
+    ring_pad: i32,
+    shadow_blur: i32,
+    shadow_dy: i32,
+    glow_blur: i32,
+    lift: f32,
+    row_y: i32,
+    mono_size: u16,
+    title_size: u16,
+    title_y: i32,
+    subtitle_size: u16,
+    subtitle_y: i32,
+    countdown_size: u16,
+    countdown_y: i32,
+    bar_w: i32,
+    bar_h: i32,
+    tool_d: i32,
+    tool_gap: i32,
+    tool_pad: i32,
+    tool_icon: i32,
+    tool_y: i32,
+    tool_label_size: u16,
+    hint_size: u16,
+    hint_y: i32,
+    brand_size: u16,
+    header_y: i32,
+    progress_w: i32,
+    progress_h: i32,
+}
+
+impl Metrics {
+    fn new(w: i32, h: i32, scale: Option<f32>) -> Self {
+        let s = scale.unwrap_or_else(|| (h as f32 / 1080.0).clamp(0.75, 4.0));
+        let px = |v: f32| (v * s + 0.5) as i32;
+        let pt = |v: f32| (v * s + 0.5) as u16;
+        let tile = px(148.0);
+        let row_y = (h as f32 * 0.40) as i32 - tile / 2;
+        let title_y = row_y + tile + px(84.0);
+        let tool_d = px(58.0);
+        let _ = w;
+        Self {
+            s,
+            margin: px(72.0),
+            tile,
+            radius: px(36.0),
+            gap: px(44.0),
+            ring_pad: px(11.0),
+            shadow_blur: px(30.0),
+            shadow_dy: px(12.0),
+            glow_blur: px(36.0),
+            lift: 10.0 * s,
+            row_y,
+            mono_size: pt(58.0),
+            title_size: pt(30.0),
+            title_y,
+            subtitle_size: pt(17.0),
+            subtitle_y: title_y + px(32.0),
+            countdown_size: pt(15.0),
+            countdown_y: title_y + px(86.0),
+            bar_w: px(180.0),
+            bar_h: px(4.0).max(2),
+            tool_d,
+            tool_gap: px(30.0),
+            tool_pad: px(6.0),
+            tool_icon: px(26.0),
+            tool_y: h - px(196.0),
+            tool_label_size: pt(14.0),
+            hint_size: pt(14.0),
+            hint_y: h - px(40.0),
+            brand_size: pt(18.0),
+            header_y: px(52.0),
+            progress_w: px(320.0),
+            progress_h: px(6.0).max(3),
+        }
+    }
+
+    fn px(&self, v: f32) -> i32 {
+        (v * self.s + 0.5) as i32
+    }
+}
+
+struct Masks {
+    tile: Mask,
+    tile_edge: Mask,
+    tile_shadow: Mask,
+    ring: Mask,
+    ring_glow: Mask,
+    tool_disc: Mask,
+    tool_ring: Mask,
+    tool_glyphs: Vec<Mask>,
+    bar: Mask,
+    progress: Mask,
+}
+
+impl Masks {
+    fn new(m: &Metrics, tools: &[Tool]) -> Self {
+        let ring_size = m.tile + 2 * m.ring_pad;
+        let tool_ring = m.tool_d + 2 * m.tool_pad;
+        let stroke = (2.5 * m.s).max(1.5);
+        Self {
+            tile: Mask::rounded_rect(m.tile, m.tile, m.radius),
+            tile_edge: Mask::rounded_ring(m.tile, m.tile, m.radius, (1.0 * m.s).max(1.0)),
+            tile_shadow: Mask::shadow(m.tile, m.tile, m.radius, m.shadow_blur),
+            ring: Mask::rounded_ring(ring_size, ring_size, m.radius + m.ring_pad, stroke),
+            ring_glow: Mask::shadow(ring_size, ring_size, m.radius + m.ring_pad, m.glow_blur),
+            tool_disc: Mask::circle(m.tool_d),
+            tool_ring: Mask::rounded_ring(tool_ring, tool_ring, tool_ring / 2, stroke),
+            tool_glyphs: tools
+                .iter()
+                .map(|t| icons::render(t.glyph(), m.tool_icon, (2.2 * m.s).max(1.5)))
+                .collect(),
+            bar: Mask::rounded_rect(m.bar_w, m.bar_h, m.bar_h / 2),
+            progress: Mask::rounded_rect(m.progress_w, m.progress_h, m.progress_h / 2),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Row {
+    Entries,
+    Tools,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Phase {
+    Intro { start: f32 },
+    Menu,
+    Booting(Boot),
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Boot {
+    start: f32,
+    entry: usize,
+    from_x: f32,
+    progress: f32,
+    loaded_at: Option<f32>,
+}
+
+const INTRO: f32 = 0.9;
+const BOOT_GLIDE: f32 = 0.45;
+const BOOT_FADE: f32 = 0.35;
+const LABEL_IN: f32 = 0.22;
+const LABEL_OUT: f32 = 0.12;
+const NOTICE: f32 = 5.0;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Label {
+    None,
+    Entry(usize),
+}
+
+#[derive(Clone, Copy, Debug)]
+enum BarKind {
+    Countdown,
+    Progress,
+}
+
+enum Kind {
+    RingGlow { x: i32, y: i32, alpha: u32 },
+    Tile { i: usize, x: i32, y: i32, alpha: u32, dim: u32 },
+    Ring { x: i32, y: i32, alpha: u32 },
+    Tool { i: usize, x: i32, y: i32, alpha: u32, focus: u32 },
+    ToolRing { x: i32, y: i32, alpha: u32 },
+    Text { weight: Weight, size: u16, x: i32, baseline: i32, text: String, color: u32, alpha: u32 },
+    Bar { kind: BarKind, x: i32, y: i32, fill: i32, alpha: u32 },
+}
+
+struct Node {
+    bbox: Rect,
+    key: u64,
+    kind: Kind,
+}
+
+struct Key(u64);
+
+impl Key {
+    fn new() -> Self {
+        Key(0xcbf2_9ce4_8422_2325)
+    }
+
+    fn add(mut self, v: impl Into<i64>) -> Self {
+        let v: i64 = v.into();
+        for b in v.to_le_bytes() {
+            self.0 = (self.0 ^ b as u64).wrapping_mul(0x0100_0000_01b3);
+        }
+        self
+    }
+
+    fn str(mut self, s: &str) -> Self {
+        for b in s.bytes() {
+            self.0 = (self.0 ^ b as u64).wrapping_mul(0x0100_0000_01b3);
+        }
+        self.add(s.len() as i64)
+    }
+}
+
+pub struct Ui {
+    w: i32,
+    h: i32,
+    cfg: Config,
+    m: Metrics,
+    masks: Masks,
+    typo: Typography,
+    bg: Canvas,
+    frame: Canvas,
+    entries: Vec<Entry>,
+    tools: Vec<Tool>,
+
+    phase: Phase,
+    now: f32,
+    row: Row,
+    sel: usize,
+    tool_sel: usize,
+    focus: Vec<Spring>,
+    tool_focus: Vec<Spring>,
+    ring_x: Spring,
+    scroll: Spring,
+    tool_ring_x: Spring,
+    entries_active: Spring,
+    progress_shown: Spring,
+
+    label: Label,
+    label_prev: Label,
+    label_at: f32,
+
+    countdown: Option<(f32, f32)>,
+    countdown_cancelled: Option<f32>,
+    notice: Option<(String, f32)>,
+    clock: String,
+
+    prev: Vec<(Rect, u64)>,
+    prev_fade: u32,
+    dirty: Vec<Rect>,
+}
+
+impl Ui {
+    pub fn new(width: usize, height: usize, typo: Typography, entries: Vec<Entry>, tools: Vec<Tool>, cfg: Config, now: f32) -> Self {
+        let (w, h) = (width as i32, height as i32);
+        let m = Metrics::new(w, h, cfg.scale);
+        let masks = Masks::new(&m, &tools);
+        let mut bg = Canvas::new(width, height);
+        background::paint(&mut bg, cfg.theme.bg_top, cfg.theme.bg_bottom, &cfg.theme.glows);
+        let mut frame = Canvas::new(width, height);
+        frame.fill(0);
+
+        let sel = cfg.default.min(entries.len().saturating_sub(1));
+        let omega = if cfg.animations { 24.0 } else { 1e6 };
+        let focus = (0..entries.len()).map(|i| Spring::new((i == sel) as u32 as f32, omega)).collect();
+        let tool_focus = (0..tools.len()).map(|_| Spring::new(0.0, omega)).collect();
+        let row = if entries.is_empty() && !tools.is_empty() { Row::Tools } else { Row::Entries };
+        let countdown = if entries.is_empty() { None } else { cfg.timeout.map(|t| (now, t)) };
+        let phase = if cfg.animations { Phase::Intro { start: now } } else { Phase::Menu };
+        let label = if entries.is_empty() { Label::None } else { Label::Entry(sel) };
+
+        let mut ui = Self {
+            w,
+            h,
+            m,
+            masks,
+            typo,
+            bg,
+            frame,
+            entries,
+            tools,
+            phase,
+            now,
+            row,
+            sel,
+            tool_sel: 0,
+            focus,
+            tool_focus,
+            ring_x: Spring::new(0.0, omega * 1.1),
+            scroll: Spring::new(0.0, omega),
+            tool_ring_x: Spring::new(0.0, omega * 1.1),
+            entries_active: Spring::new((row == Row::Entries) as u32 as f32, omega),
+            progress_shown: Spring::new(0.0, omega * 0.6),
+            label,
+            label_prev: Label::None,
+            label_at: now - 10.0,
+            countdown,
+            countdown_cancelled: None,
+            notice: None,
+            clock: String::new(),
+            prev: Vec::new(),
+            prev_fade: u32::MAX,
+            dirty: Vec::new(),
+            cfg,
+        };
+        ui.retarget();
+        ui.ring_x.snap(ui.ring_x.target);
+        ui.scroll.snap(ui.scroll.target);
+        ui.tool_ring_x.snap(ui.tool_ring_x.target);
+        if row == Row::Tools {
+            ui.tool_focus[0].snap(1.0);
+        }
+        ui
+    }
+
+    pub fn frame(&self) -> &Canvas {
+        &self.frame
+    }
+
+    pub fn width(&self) -> usize {
+        self.w as usize
+    }
+
+    pub fn height(&self) -> usize {
+        self.h as usize
+    }
+
+    pub fn selected(&self) -> usize {
+        self.sel
+    }
+
+    pub fn set_clock(&mut self, s: String) {
+        self.clock = s;
+    }
+
+    pub fn notify(&mut self, msg: String) {
+        self.notice = Some((msg, self.now));
+    }
+
+    pub fn is_booting(&self) -> bool {
+        matches!(self.phase, Phase::Booting(_))
+    }
+
+    pub fn countdown_active(&self) -> bool {
+        self.countdown.is_some()
+    }
+
+    fn content_width(&self) -> i32 {
+        let n = self.entries.len() as i32;
+        (n * self.m.tile + (n - 1).max(0) * self.m.gap).max(0)
+    }
+
+    fn row_left(&self) -> i32 {
+        let cw = self.content_width();
+        if cw <= self.w - 2 * self.m.margin {
+            (self.w - cw) / 2
+        } else {
+            self.m.margin
+        }
+    }
+
+    fn tile_offset(&self, i: usize) -> f32 {
+        (i as i32 * (self.m.tile + self.m.gap)) as f32
+    }
+
+    fn tools_left(&self) -> i32 {
+        let n = self.tools.len() as i32;
+        let tw = n * self.m.tool_d + (n - 1).max(0) * self.m.tool_gap;
+        (self.w - tw) / 2
+    }
+
+    fn tool_offset(&self, i: usize) -> f32 {
+        (i as i32 * (self.m.tool_d + self.m.tool_gap)) as f32
+    }
+
+    fn retarget(&mut self) {
+        let cw = self.content_width();
+        let avail = self.w - 2 * self.row_left();
+        let max_scroll = (cw - avail).max(0) as f32;
+        let centre = self.tile_offset(self.sel) + self.m.tile as f32 / 2.0 - avail as f32 / 2.0;
+        self.scroll.set(centre.clamp(0.0, max_scroll));
+        self.ring_x.set(self.tile_offset(self.sel));
+        self.tool_ring_x.set(self.tool_offset(self.tool_sel));
+        for (i, f) in self.focus.iter_mut().enumerate() {
+            f.set((self.row == Row::Entries && i == self.sel) as u32 as f32);
+        }
+        for (i, f) in self.tool_focus.iter_mut().enumerate() {
+            f.set((self.row == Row::Tools && i == self.tool_sel) as u32 as f32);
+        }
+        self.entries_active.set((self.row == Row::Entries) as u32 as f32);
+        let label = if self.entries.is_empty() { Label::None } else { Label::Entry(self.sel) };
+        if label != self.label {
+            self.label_prev = self.label;
+            self.label = label;
+            self.label_at = self.now;
+        }
+    }
+
+    fn cancel_countdown(&mut self) {
+        if self.countdown.take().is_some() {
+            self.countdown_cancelled = Some(self.now);
+        }
+    }
+
+    pub fn handle(&mut self, input: Input) -> Option<Action> {
+        if self.is_booting() {
+            return None;
+        }
+        self.cancel_countdown();
+        let n = self.entries.len();
+        let nt = self.tools.len();
+        match (self.row, input) {
+            (Row::Entries, Input::Left) if self.sel > 0 => self.sel -= 1,
+            (Row::Entries, Input::Right) if self.sel + 1 < n => self.sel += 1,
+            (Row::Entries, Input::Home) => self.sel = 0,
+            (Row::Entries, Input::End) => self.sel = n.saturating_sub(1),
+            (Row::Entries, Input::Down) if nt > 0 => self.row = Row::Tools,
+            (Row::Entries, Input::Enter) if n > 0 => return Some(Action::Boot(self.sel)),
+            (Row::Tools, Input::Left) if self.tool_sel > 0 => self.tool_sel -= 1,
+            (Row::Tools, Input::Right) if self.tool_sel + 1 < nt => self.tool_sel += 1,
+            (Row::Tools, Input::Home) => self.tool_sel = 0,
+            (Row::Tools, Input::End) => self.tool_sel = nt.saturating_sub(1),
+            (Row::Tools, Input::Up | Input::Escape) if n > 0 => self.row = Row::Entries,
+            (Row::Tools, Input::Enter) if nt > 0 => return Some(Action::Tool(self.tools[self.tool_sel])),
+            (_, Input::Char(c @ '1'..='9')) => {
+                let i = c as usize - '1' as usize;
+                if i < n {
+                    self.row = Row::Entries;
+                    self.sel = i;
+                    self.retarget();
+                    return Some(Action::Boot(i));
+                }
+            }
+            _ => {}
+        }
+        self.retarget();
+        None
+    }
+
+    /// Advances animations to `now` (seconds). Returns the default entry when the
+    /// countdown expires.
+    pub fn update(&mut self, now: f32) -> Option<Action> {
+        let dt = (now - self.now).clamp(0.0, 0.1);
+        self.now = now;
+        for s in self
+            .focus
+            .iter_mut()
+            .chain(self.tool_focus.iter_mut())
+            .chain([
+                &mut self.ring_x,
+                &mut self.scroll,
+                &mut self.tool_ring_x,
+                &mut self.entries_active,
+                &mut self.progress_shown,
+            ])
+        {
+            s.step(dt);
+        }
+
+        if let Phase::Intro { start } = self.phase {
+            if now - start >= INTRO {
+                self.phase = Phase::Menu;
+            }
+        }
+        if let Phase::Booting(b) = self.phase {
+            self.progress_shown.set(b.progress);
+        }
+        if let Some((n, _)) = &self.notice {
+            let _ = n;
+            if now - self.notice.as_ref().unwrap().1 > NOTICE {
+                self.notice = None;
+            }
+        }
+        if let Some((start, dur)) = self.countdown {
+            if now - start >= dur && !self.is_booting() {
+                self.countdown = None;
+                return Some(Action::Boot(self.sel));
+            }
+        }
+        None
+    }
+
+    pub fn is_animating(&self) -> bool {
+        !matches!(self.phase, Phase::Menu)
+            || self.countdown.is_some()
+            || self.countdown_cancelled.is_some_and(|t| self.now - t < 0.3)
+            || self.now - self.label_at < LABEL_IN.max(LABEL_OUT)
+            || self.notice.is_some()
+            || self.focus.iter().chain(&self.tool_focus).any(|s| !s.settled())
+            || [&self.ring_x, &self.scroll, &self.tool_ring_x, &self.entries_active]
+                .iter()
+                .any(|s| !s.settled())
+    }
+
+    pub fn begin_boot(&mut self, entry: usize) {
+        self.cancel_countdown();
+        self.row = Row::Entries;
+        self.sel = entry;
+        self.retarget();
+        let from_x = self.row_left() as f32 + self.tile_offset(entry) - self.scroll.value;
+        self.progress_shown.snap(0.0);
+        self.phase = Phase::Booting(Boot {
+            start: self.now,
+            entry,
+            from_x,
+            progress: 0.0,
+            loaded_at: None,
+        });
+    }
+
+    pub fn set_progress(&mut self, p: f32) {
+        if let Phase::Booting(b) = &mut self.phase {
+            b.progress = p.clamp(0.0, 1.0);
+        }
+    }
+
+    pub fn finish_loading(&mut self) {
+        if let Phase::Booting(b) = &mut self.phase {
+            b.progress = 1.0;
+            b.loaded_at.get_or_insert(self.now);
+        }
+    }
+
+    /// True once the hand-off animation has fully faded out.
+    pub fn ready_to_launch(&self) -> bool {
+        match self.phase {
+            Phase::Booting(b) => match self.fade_out_start(&b) {
+                Some(t) => !self.cfg.animations || self.now - t >= BOOT_FADE,
+                None => false,
+            },
+            _ => false,
+        }
+    }
+
+    fn fade_out_start(&self, b: &Boot) -> Option<f32> {
+        let loaded = b.loaded_at?;
+        if !self.cfg.animations {
+            return Some(loaded);
+        }
+        let shown_full = self.progress_shown.value > 0.98;
+        shown_full.then(|| loaded.max(b.start + BOOT_GLIDE))
+    }
+
+    /// Returns to the menu after a failed boot.
+    pub fn abort_boot(&mut self, msg: String) {
+        self.phase = Phase::Menu;
+        self.prev_fade = u32::MAX;
+        self.notify(msg);
+    }
+
+    fn global_fade(&self) -> f32 {
+        match self.phase {
+            Phase::Intro { start } => ease_out_cubic(progress(self.now, start, 0.35)),
+            Phase::Booting(b) => match self.fade_out_start(&b) {
+                Some(t) if self.cfg.animations => 1.0 - ease_in_out_cubic(progress(self.now, t, BOOT_FADE)),
+                Some(_) => 0.0,
+                None => 1.0,
+            },
+            Phase::Menu => 1.0,
+        }
+    }
+
+    fn layout(&mut self) -> Vec<Node> {
+        let m = self.m;
+        let now = self.now;
+        let mut nodes = Vec::new();
+
+        let (others, intro_start, boot) = match self.phase {
+            Phase::Intro { start } => (1.0, Some(start), None),
+            Phase::Menu => (1.0, None, None),
+            Phase::Booting(b) => (1.0 - ease_out_cubic(progress(now, b.start, 0.25)), None, Some(b)),
+        };
+        let chrome = match intro_start {
+            Some(st) => ease_out_cubic(progress(now, st + 0.3, 0.5)),
+            None => 1.0,
+        } * others;
+
+        let left = self.row_left() as f32 - self.scroll.value;
+        let lifted = |f: f32| m.row_y - (m.lift * f + 0.5) as i32;
+        let tile_anim = |i: usize| -> (f32, i32) {
+            match intro_start {
+                Some(st) => {
+                    let t = progress(now, st + 0.08 + i as f32 * 0.05, 0.55);
+                    (ease_out_cubic(t), ((1.0 - ease_out_cubic(t)) * 48.0 * m.s) as i32)
+                }
+                None => (1.0, 0),
+            }
+        };
+
+        let active = self.entries_active.value;
+        let ring_alpha = match boot {
+            Some(b) => 1.0 - ease_out_cubic(progress(now, b.start, 0.18)),
+            None => {
+                let (a, _) = tile_anim(self.sel);
+                a * active
+            }
+        };
+        let ring_x = (left + self.ring_x.value) as i32 - m.ring_pad;
+        let ring_y = lifted(1.0) - m.ring_pad;
+        let rs = m.tile + 2 * m.ring_pad;
+        if !self.entries.is_empty() {
+            let a = mul8(alpha_f(ring_alpha), 110);
+            nodes.push(Node {
+                bbox: Rect::new(ring_x - m.glow_blur, ring_y - m.glow_blur, rs + 2 * m.glow_blur, rs + 2 * m.glow_blur),
+                key: Key::new().add(1).add(ring_x).add(ring_y).add(a).0,
+                kind: Kind::RingGlow { x: ring_x, y: ring_y, alpha: a },
+            });
+        }
+
+        for i in 0..self.entries.len() {
+            let f = self.focus[i].value;
+            let (a, dy) = tile_anim(i);
+            let mut x = (left + self.tile_offset(i)) as i32;
+            let y = lifted(f) + dy;
+            let mut alpha = a;
+            if let Some(b) = boot {
+                if i == b.entry {
+                    let t = ease_in_out_cubic(progress(now, b.start, BOOT_GLIDE));
+                    x = lerp(b.from_x, ((self.w - m.tile) / 2) as f32, t) as i32;
+                } else {
+                    alpha *= others;
+                }
+            }
+            if alpha <= 0.0 {
+                continue;
+            }
+            let alpha = alpha_f(alpha);
+            let dim = alpha_f((1.0 - f) * 0.42 * lerp(0.6, 1.0, active));
+            let bbox = Rect::new(x, y, m.tile, m.tile).union(&Rect::new(
+                x - m.shadow_blur,
+                y - m.shadow_blur + m.shadow_dy,
+                m.tile + 2 * m.shadow_blur,
+                m.tile + 2 * m.shadow_blur,
+            ));
+            nodes.push(Node {
+                bbox,
+                key: Key::new().add(2).add(i as i64).add(x).add(y).add(alpha).add(dim).0,
+                kind: Kind::Tile { i, x, y, alpha, dim },
+            });
+        }
+
+        if !self.entries.is_empty() && ring_alpha > 0.0 {
+            let a = alpha_f(ring_alpha);
+            nodes.push(Node {
+                bbox: Rect::new(ring_x, ring_y, rs, rs),
+                key: Key::new().add(3).add(ring_x).add(ring_y).add(a).0,
+                kind: Kind::Ring { x: ring_x, y: ring_y, alpha: a },
+            });
+        }
+
+        let title_alpha = chrome * lerp(0.55, 1.0, active);
+        let text_w = self.w - 2 * m.margin;
+        let label_in = ease_out_cubic(progress(now, self.label_at, LABEL_IN));
+        let label_out = 1.0 - ease_out_cubic(progress(now, self.label_at, LABEL_OUT));
+        if let Some(b) = boot {
+            let a = ease_out_cubic(progress(now, b.start + 0.12, 0.3));
+            let title = format!("Starting {}", self.entries[b.entry].title);
+            self.push_centered(&mut nodes, 10, Weight::SemiBold, m.title_size, m.title_y, &title, self.cfg.theme.text, a, text_w);
+            let bar_a = alpha_f(ease_out_cubic(progress(now, b.start + 0.18, 0.3)));
+            let bx = (self.w - m.progress_w) / 2;
+            let by = m.subtitle_y - m.progress_h;
+            let fill = (self.progress_shown.value * m.progress_w as f32) as i32;
+            nodes.push(Node {
+                bbox: Rect::new(bx, by, m.progress_w, m.progress_h),
+                key: Key::new().add(11).add(fill).add(bar_a).0,
+                kind: Kind::Bar { kind: BarKind::Progress, x: bx, y: by, fill, alpha: bar_a },
+            });
+        } else {
+            for (label, a, dy) in [
+                (self.label_prev, label_out, 0.0),
+                (self.label, label_in, (1.0 - label_in) * 10.0 * m.s),
+            ] {
+                if a <= 0.0 {
+                    continue;
+                }
+                if let Label::Entry(i) = label {
+                    let e = &self.entries[i];
+                    let (t, s) = (e.title.clone(), e.subtitle.clone());
+                    let dy = dy as i32;
+                    self.push_centered(&mut nodes, 12, Weight::SemiBold, m.title_size, m.title_y + dy, &t, self.cfg.theme.text, a * title_alpha, text_w);
+                    self.push_centered(&mut nodes, 13, Weight::Regular, m.subtitle_size, m.subtitle_y + dy, &s, self.cfg.theme.text_dim, a * title_alpha, text_w);
+                }
+            }
+            if self.entries.is_empty() {
+                self.push_centered(&mut nodes, 12, Weight::SemiBold, m.title_size, m.title_y, "No boot entries found", self.cfg.theme.text, chrome, text_w);
+                self.push_centered(&mut nodes, 13, Weight::Regular, m.subtitle_size, m.subtitle_y, "Check openboot.conf and filesystem drivers", self.cfg.theme.text_dim, chrome, text_w);
+            }
+        }
+
+        let cd_alpha = match (self.countdown, self.countdown_cancelled) {
+            (Some(_), _) => chrome,
+            (None, Some(t)) => (1.0 - ease_out_cubic(progress(now, t, 0.3))) * others,
+            _ => 0.0,
+        };
+        if cd_alpha > 0.0 && !self.entries.is_empty() && boot.is_none() {
+            let (remaining, frac) = match self.countdown {
+                Some((start, dur)) => {
+                    let left = (dur - (now - start)).max(0.0);
+                    (left, if dur > 0.0 { left / dur } else { 0.0 })
+                }
+                None => (0.0, 0.0),
+            };
+            let secs = libm::ceilf(remaining) as i32;
+            let text = format!("Booting automatically in {secs}s");
+            self.push_centered(&mut nodes, 14, Weight::Regular, m.countdown_size, m.countdown_y, &text, self.cfg.theme.text_dim, cd_alpha, text_w);
+            let bx = (self.w - m.bar_w) / 2;
+            let by = m.countdown_y + m.px(14.0);
+            let fill = (frac * m.bar_w as f32) as i32;
+            let a = alpha_f(cd_alpha);
+            nodes.push(Node {
+                bbox: Rect::new(bx, by, m.bar_w, m.bar_h),
+                key: Key::new().add(15).add(fill).add(a).0,
+                kind: Kind::Bar { kind: BarKind::Countdown, x: bx, y: by, fill, alpha: a },
+            });
+        }
+
+        if let Some((msg, at)) = &self.notice {
+            let a = ease_out_cubic(progress(now, *at, 0.2)) * (1.0 - ease_out_cubic(progress(now, *at + NOTICE - 0.4, 0.4)));
+            let msg = msg.clone();
+            self.push_centered(&mut nodes, 16, Weight::SemiBold, m.subtitle_size, m.countdown_y + m.px(48.0), &msg, hex(0xff8a8a), a * others, text_w);
+        }
+
+        let tools_left = self.tools_left();
+        let tool_alpha = chrome;
+        let tr = m.tool_d + 2 * m.tool_pad;
+        let tool_ring_x = tools_left + self.tool_ring_x.value as i32 - m.tool_pad;
+        let tool_ring_y = m.tool_y - m.tool_pad;
+        for i in 0..self.tools.len() {
+            let x = tools_left + self.tool_offset(i) as i32;
+            let focus = alpha_f(self.tool_focus[i].value);
+            let alpha = alpha_f(tool_alpha);
+            let label_w = m.px(200.0);
+            let bbox = Rect::new(x, m.tool_y, m.tool_d, m.tool_d).union(&Rect::new(
+                x + m.tool_d / 2 - label_w / 2,
+                m.tool_y + m.tool_d,
+                label_w,
+                m.px(44.0),
+            ));
+            nodes.push(Node {
+                bbox,
+                key: Key::new().add(20).add(i as i64).add(focus).add(alpha).0,
+                kind: Kind::Tool { i, x, y: m.tool_y, alpha, focus },
+            });
+        }
+        if !self.tools.is_empty() {
+            let a = alpha_f(tool_alpha * (1.0 - self.entries_active.value));
+            nodes.push(Node {
+                bbox: Rect::new(tool_ring_x, tool_ring_y, tr, tr),
+                key: Key::new().add(21).add(tool_ring_x).add(a).0,
+                kind: Kind::ToolRing { x: tool_ring_x, y: tool_ring_y, alpha: a },
+            });
+        }
+
+        let brand = self.cfg.brand.clone();
+        self.push_text(&mut nodes, 30, Weight::SemiBold, m.brand_size, m.margin, m.header_y, &brand, self.cfg.theme.text, chrome * 0.85);
+        if !self.clock.is_empty() {
+            let clock = self.clock.clone();
+            let w = self.typo.measure(Weight::Regular, m.brand_size, &clock).width;
+            self.push_text(&mut nodes, 31, Weight::Regular, m.brand_size, self.w - m.margin - w, m.header_y, &clock, self.cfg.theme.text_dim, chrome);
+        }
+        let hint = match self.row {
+            Row::Entries => "←  →  Choose        Enter  Boot        ↓  System",
+            Row::Tools => "←  →  Choose        Enter  Select        ↑  Back",
+        };
+        self.push_centered(&mut nodes, 32, Weight::Regular, m.hint_size, m.hint_y, hint, self.cfg.theme.text_dim, chrome * 0.7, text_w);
+
+        nodes
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn push_text(&mut self, nodes: &mut Vec<Node>, id: i64, weight: Weight, size: u16, x: i32, baseline: i32, text: &str, color: u32, alpha: f32) {
+        if alpha <= 0.0 || text.is_empty() {
+            return;
+        }
+        let b = self.typo.measure(weight, size, text);
+        let pad = size as i32 / 4 + 2;
+        let alpha = alpha_f(alpha);
+        nodes.push(Node {
+            bbox: Rect::new(x - pad, baseline + b.top - pad, b.width + 2 * pad, b.bottom - b.top + 2 * pad),
+            key: Key::new().add(id).add(x).add(baseline).add(alpha).add(color as i64).str(text).0,
+            kind: Kind::Text { weight, size, x, baseline, text: String::from(text), color, alpha },
+        });
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn push_centered(&mut self, nodes: &mut Vec<Node>, id: i64, weight: Weight, size: u16, baseline: i32, text: &str, color: u32, alpha: f32, max_w: i32) {
+        let text = self.typo.ellipsize(weight, size, text, max_w);
+        let w = self.typo.measure(weight, size, &text).width;
+        self.push_text(nodes, id, weight, size, (self.w - w) / 2, baseline, &text, color, alpha);
+    }
+
+    /// Renders the next frame and returns the regions that changed.
+    pub fn render(&mut self) -> &[Rect] {
+        let nodes = self.layout();
+        let fade = (self.global_fade().clamp(0.0, 1.0) * 256.0 + 0.5) as u32;
+        let full = self.bounds();
+
+        self.dirty.clear();
+        if fade != self.prev_fade || nodes.len() != self.prev.len() {
+            self.dirty.push(full);
+        } else {
+            for (n, (pb, pk)) in nodes.iter().zip(&self.prev) {
+                if n.key != *pk || n.bbox != *pb {
+                    self.dirty.push(*pb);
+                    self.dirty.push(n.bbox);
+                }
+            }
+            coalesce(&mut self.dirty, self.m.px(8.0));
+            let area: i64 = self.dirty.iter().map(|r| r.area()).sum();
+            if area * 2 > full.area() {
+                self.dirty.clear();
+                self.dirty.push(full);
+            }
+        }
+        for r in self.dirty.iter_mut() {
+            *r = r.intersect(&full);
+        }
+        self.dirty.retain(|r| !r.is_empty());
+
+        let Ui { frame, bg, typo, masks, entries, tools, cfg, m, dirty, .. } = self;
+        let mut p = Painter { frame, typo, masks, entries, tools, theme: &cfg.theme, m };
+        for r in dirty.iter() {
+            p.frame.set_clip(*r);
+            if fade == 0 {
+                p.frame.fill_rect(*r, 0, 255);
+                continue;
+            }
+            p.frame.copy_from(bg, *r);
+            for n in nodes.iter().filter(|n| n.bbox.intersects(r)) {
+                p.draw(&n.kind);
+            }
+            p.frame.darken(*r, fade);
+        }
+        self.frame.reset_clip();
+
+        self.prev = nodes.into_iter().map(|n| (n.bbox, n.key)).collect();
+        self.prev_fade = fade;
+        &self.dirty
+    }
+
+    fn bounds(&self) -> Rect {
+        Rect::new(0, 0, self.w, self.h)
+    }
+}
+
+struct Painter<'a> {
+    frame: &'a mut Canvas,
+    typo: &'a mut Typography,
+    masks: &'a Masks,
+    entries: &'a [Entry],
+    tools: &'a [Tool],
+    theme: &'a Theme,
+    m: &'a Metrics,
+}
+
+impl Painter<'_> {
+    fn draw(&mut self, kind: &Kind) {
+        let m = self.m;
+        let mk = self.masks;
+        match *kind {
+            Kind::RingGlow { x, y, alpha } => {
+                self.frame.draw_mask(&mk.ring_glow, x - m.glow_blur, y - m.glow_blur, self.theme.accent, alpha);
+            }
+            Kind::Tile { i, x, y, alpha, dim } => {
+                let icon = &self.entries[i].icon;
+                self.frame.draw_mask(&mk.tile_shadow, x - m.shadow_blur, y - m.shadow_blur + m.shadow_dy, 0, mul8(alpha, 150));
+                self.frame.draw_mask_vgradient(&mk.tile, x, y, icon.top, icon.bottom, alpha);
+                self.frame.draw_mask(&mk.tile_edge, x, y, 0xFFFFFF, mul8(alpha, 46));
+                let b = self.typo.measure(Weight::SemiBold, m.mono_size, &icon.monogram);
+                let tx = x + (m.tile - b.width) / 2;
+                let baseline = y + m.tile / 2 - (b.top + b.bottom) / 2;
+                self.typo.draw(self.frame, Weight::SemiBold, m.mono_size, tx, baseline, &icon.monogram, 0xFFFFFF, alpha);
+                if dim > 0 {
+                    self.frame.draw_mask(&mk.tile, x, y, 0, mul8(alpha, dim));
+                }
+            }
+            Kind::Ring { x, y, alpha } => {
+                self.frame.draw_mask(&mk.ring, x, y, self.theme.accent, alpha);
+            }
+            Kind::Tool { i, x, y, alpha, focus } => {
+                let bg = crate::color::lerp(0xFFFFFF, self.theme.accent, focus);
+                self.frame.draw_mask(&mk.tool_disc, x, y, bg, mul8(alpha, 22 + mul8(focus, 200)));
+                let g = &mk.tool_glyphs[i];
+                let gx = x + (m.tool_d - g.width) / 2;
+                let gy = y + (m.tool_d - g.height) / 2;
+                let fg = crate::color::lerp(self.theme.text, 0x0b0d16, focus);
+                self.frame.draw_mask(g, gx, gy, fg, mul8(alpha, 200 + mul8(focus, 55)));
+                if focus > 0 {
+                    let label = self.tools[i].label();
+                    let b = self.typo.measure(Weight::Regular, m.tool_label_size, label);
+                    let lx = x + (m.tool_d - b.width) / 2;
+                    let ly = y + m.tool_d + m.px(28.0);
+                    self.typo.draw(self.frame, Weight::Regular, m.tool_label_size, lx, ly, label, self.theme.text, mul8(alpha, focus));
+                }
+            }
+            Kind::ToolRing { x, y, alpha } => {
+                self.frame.draw_mask(&mk.tool_ring, x, y, self.theme.accent, alpha);
+            }
+            Kind::Text { weight, size, x, baseline, ref text, color, alpha } => {
+                self.typo.draw(self.frame, weight, size, x, baseline, text, color, alpha);
+            }
+            Kind::Bar { kind, x, y, fill, alpha } => {
+                let mask = match kind {
+                    BarKind::Countdown => &mk.bar,
+                    BarKind::Progress => &mk.progress,
+                };
+                self.frame.draw_mask(mask, x, y, 0xFFFFFF, mul8(alpha, 36));
+                let accent = self.theme.accent;
+                self.frame.clipped(Rect::new(x, y, fill, mask.height), |c| {
+                    c.draw_mask(mask, x, y, accent, alpha);
+                });
+            }
+        }
+    }
+}

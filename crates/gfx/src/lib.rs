@@ -11,11 +11,13 @@ extern crate alloc;
 pub mod anim;
 pub mod background;
 pub mod canvas;
+pub mod catalog;
 pub mod color;
 pub mod geom;
 pub mod icons;
 pub mod mask;
 pub mod text;
+pub mod ui;
 
 pub use canvas::Canvas;
 pub use geom::Rect;
