@@ -8,3 +8,12 @@
 
 extern crate alloc;
 
+pub mod anim;
+pub mod background;
+pub mod canvas;
+pub mod color;
+pub mod geom;
+pub mod mask;
+
+pub use canvas::Canvas;
+pub use geom::Rect;
