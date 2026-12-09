@@ -257,6 +257,7 @@ impl App {
             let started = self.clock.micros();
             let mut action = None;
             while let Some(i) = input::poll() {
+                log::debug!("input {i:?}");
                 action = action.or(self.ui.handle(i));
             }
             action = action.or(self.frame());
