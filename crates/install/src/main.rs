@@ -119,7 +119,11 @@ fn run(o: &Opts) -> io::Result<()> {
         entries::install(o, &gens)?;
     }
     if o.nvram {
-        efi::register(&o.esp, &loader.replace('/', "\\"))?;
+        if !Path::new("/sys/firmware/efi/efivars").is_dir() {
+            eprintln!("warning: EFI variables are unavailable; not registering a boot option");
+        } else if let Err(e) = efi::register(&o.esp, &loader.replace('/', "\\")) {
+            eprintln!("warning: could not register openboot as a boot option: {e}");
+        }
     }
     sync(&o.esp);
     Ok(())

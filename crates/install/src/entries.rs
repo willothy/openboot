@@ -86,7 +86,8 @@ pub fn install(o: &Opts, gens: &[Generation]) -> io::Result<()> {
             specs.push((format!("{PREFIX}{}-specialisation-{name}", g.number), format!("{} ({name})", o.title), &s.v1));
         }
         for (name, title, spec) in specs {
-            match entry(o, &nixos_dir, &name, title, format!("Generation {} {}, built on {date}", g.number, spec.label), spec) {
+            let title = format!("{title} (Generation {} {}, built on {date})", g.number, spec.label);
+            match entry(o, &nixos_dir, &name, title, g.number.to_string(), spec) {
                 Ok(e) => {
                     write_atomic(&entries_dir.join(format!("{name}.conf")), &e.render())?;
                     written.insert(format!("{name}.conf"));
@@ -155,8 +156,8 @@ fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
     fs::rename(&tmp, path)
 }
 
-/// Removes generation entries that were not just written, then any file in
-/// `EFI/nixos` that no remaining entry refers to.
+/// Removes NixOS entries that were not just written (including systemd-boot's,
+/// as its builder does), then any file in `EFI/nixos` no remaining entry refers to.
 fn collect_garbage(entries_dir: &Path, nixos_dir: &Path, written: &BTreeSet<String>) -> io::Result<()> {
     let mut referenced = BTreeSet::new();
     for e in fs::read_dir(entries_dir)? {
@@ -165,7 +166,7 @@ fn collect_garbage(entries_dir: &Path, nixos_dir: &Path, written: &BTreeSet<Stri
         if !name.ends_with(".conf") {
             continue;
         }
-        if name.starts_with(PREFIX) && !written.contains(&name) {
+        if name.starts_with("nixos-") && !written.contains(&name) {
             fs::remove_file(&path)?;
             continue;
         }
@@ -236,8 +237,8 @@ mod tests {
     #[test]
     fn renders_and_references() {
         let e = Entry {
-            title: "NixOS".into(),
-            version: "Generation 3 NixOS 25.11, built on 2026-12-09".into(),
+            title: "NixOS (Generation 3 NixOS 25.11, built on 2026-12-09)".into(),
+            version: "3".into(),
             sort_key: "nixos".into(),
             linux: "/EFI/nixos/abc-linux-bzImage.efi".into(),
             initrds: vec!["/EFI/nixos/def-initrd-initrd.efi".into(), "/EFI/nixos/nixos-generation-3-secrets.efi".into()],
