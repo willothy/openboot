@@ -85,6 +85,31 @@ impl Volume {
         })
     }
 
+    /// Renames a file in place; `new_name` is a name, not a path.
+    pub fn rename(&mut self, path: &str, new_name: &str) -> uefi::Result<()> {
+        let invalid = || uefi::Error::from(uefi::Status::INVALID_PARAMETER);
+        let p = path16(path).ok_or_else(invalid)?;
+        let name = CString16::try_from(new_name).map_err(|_| invalid())?;
+        let mut f = self
+            .root
+            .open(&p, FileMode::ReadWrite, FileAttribute::empty())?;
+        let info = f.get_boxed_info::<FileInfo>()?;
+        let mut storage = vec![0u8; 128 + 2 * new_name.len()];
+        let renamed = FileInfo::new(
+            &mut storage,
+            info.file_size(),
+            info.physical_size(),
+            *info.create_time(),
+            *info.last_access_time(),
+            *info.modification_time(),
+            info.attribute(),
+            &name,
+        )
+        .map_err(|_| invalid())?;
+        f.set_info(renamed)?;
+        f.flush()
+    }
+
     pub fn file_size(&mut self, path: &str) -> Option<u64> {
         let mut f = self.open_file(path)?;
         f.get_boxed_info::<FileInfo>().ok().map(|i| i.file_size())

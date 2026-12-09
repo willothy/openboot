@@ -40,12 +40,78 @@ pub struct BootEntry {
     pub family: Option<String>,
     /// How this entry is labelled in its family's submenu, e.g. "Generation 42, ...".
     pub version: Option<String>,
+    /// Boot counting (<https://systemd.io/AUTOMATIC_BOOT_ASSESSMENT/>), from a
+    /// `+LEFT-DONE` suffix on the entry's file name.
+    pub counter: Option<Counter>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Counter {
+    /// The file carrying the counter: a `.conf` entry or a UKI.
+    pub path: String,
+    pub left: u32,
+    pub done: u32,
+}
+
+impl Counter {
+    /// The file's name once this boot is counted: one try fewer, one more done.
+    pub fn next_name(&self) -> String {
+        let name = file_name(&self.path);
+        let (base, ext) = split_counter(name).0;
+        format!(
+            "{base}+{}-{}{ext}",
+            self.left.saturating_sub(1),
+            self.done.saturating_add(1)
+        )
+    }
+}
+
+/// Splits `name+LEFT-DONE.ext` (DONE optional) into (`name`, `.ext`) and the counts.
+pub fn split_counter(file: &str) -> ((&str, &str), Option<(u32, u32)>) {
+    let (stem, ext) = match file.rfind('.') {
+        Some(at) => file.split_at(at),
+        None => (file, ""),
+    };
+    let parsed = stem.rsplit_once('+').and_then(|(base, counts)| {
+        let (left, done) = counts.split_once('-').unwrap_or((counts, "0"));
+        let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+        if base.is_empty() || !digits(left) || !digits(done) {
+            return None;
+        }
+        Some((base, (left.parse().ok()?, done.parse().ok()?)))
+    });
+    match parsed {
+        Some((base, counts)) => ((base, ext), Some(counts)),
+        None => ((stem, ext), None),
+    }
+}
+
+/// A file name without its boot counter, as systemd-boot names entries.
+fn without_counter(file: &str) -> String {
+    let ((base, ext), _) = split_counter(file);
+    format!("{base}{ext}")
+}
+
+fn counter(path: &str) -> Option<Counter> {
+    let (left, done) = split_counter(file_name(path)).1?;
+    Some(Counter {
+        path: path.to_string(),
+        left,
+        done,
+    })
 }
 
 impl BootEntry {
-    /// A stable identity used to remember the last booted entry.
+    /// A stable identity used to remember the last booted entry; boot counting
+    /// renames files, so it leaves the counter out.
     pub fn key(&self, volume: &str) -> String {
-        format!("{volume}:{}", self.path.to_ascii_lowercase())
+        let path = join(parent(&self.path), &without_counter(file_name(&self.path)));
+        format!("{volume}:{}", path.to_ascii_lowercase())
+    }
+
+    /// Boot counting gave up on this entry: it failed to boot every try it had.
+    pub fn bad(&self) -> bool {
+        self.counter.as_ref().is_some_and(|c| c.left == 0)
     }
 }
 
@@ -198,7 +264,8 @@ pub fn group(entries: &[BootEntry]) -> Vec<Vec<usize>> {
     groups
 }
 
-/// Orders by the first number in the version (a NixOS generation, a kernel's
+/// Puts entries that failed boot counting last, so the newest one that boots
+/// leads its group, then orders by the first number in the version (a NixOS generation, a kernel's
 /// major version) descending, puts specialisations (a `specialisation` path, or a
 /// longer title such as "NixOS (gaming)") after their base entry, then
 /// falls back to a descending natural sort.
@@ -218,8 +285,9 @@ fn newer_first(a: &BootEntry, b: &BootEntry) -> core::cmp::Ordering {
         digits.parse().unwrap_or(0)
     };
     let special = |e: &BootEntry| contains_ci(&e.path, "specialisation");
-    first_number(&lb)
-        .cmp(&first_number(&la))
+    a.bad()
+        .cmp(&b.bad())
+        .then(first_number(&lb).cmp(&first_number(&la)))
         .then(special(a).cmp(&special(b)))
         .then(a.title.len().cmp(&b.title.len()))
         .then_with(|| version_cmp(&lb, &la))
@@ -261,6 +329,7 @@ fn manual(volumes: &mut [Volume], origin: &Origin, m: &ManualEntry) -> Option<(B
             icon_path,
             family: None,
             version: None,
+            counter: None,
         },
         vol.label.clone(),
     ))
@@ -312,6 +381,7 @@ impl VolumeScan<'_> {
             icon_path: None,
             family: None,
             version: None,
+            counter: None,
         });
         self.out.last_mut()
     }
@@ -326,6 +396,7 @@ impl VolumeScan<'_> {
             opts: Option<String>,
             sort: String,
             id: String,
+            counter: Option<Counter>,
             family: String,
             version: Option<String>,
         }
@@ -385,7 +456,8 @@ impl VolumeScan<'_> {
                 path,
                 opts,
                 sort,
-                id: f.name.to_ascii_lowercase(),
+                id: without_counter(&f.name).to_ascii_lowercase(),
+                counter: counter(&join(dir, &f.name)),
                 family,
                 version,
             });
@@ -394,6 +466,7 @@ impl VolumeScan<'_> {
         for f in found {
             if let Some(e) = self.push(f.title, &f.detail, f.os, f.path, f.opts) {
                 e.id = f.id;
+                e.counter = f.counter;
                 e.family = Some(f.family);
                 e.version = f.version;
             }
@@ -453,6 +526,8 @@ impl VolumeScan<'_> {
             if let Some(e) = self.push(title, &detail, os, path, None) {
                 e.family = Some(id);
                 e.version = version;
+                e.id = without_counter(&e.id);
+                e.counter = counter(&e.path);
             }
         }
     }

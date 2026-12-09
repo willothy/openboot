@@ -4,7 +4,8 @@
 //! `gpt-auto` see which loader booted the system, from which partition, and how
 //! long it took. Reading them lets `bootctl set-default`, `bootctl set-oneshot`,
 //! `bootctl set-timeout` and `systemctl reboot --boot-loader-entry=…` /
-//! `--boot-loader-menu=…` steer openboot.
+//! `--boot-loader-menu=…` steer openboot. Boot counting reports the renamed
+//! entry in `LoaderBootCountPath` for `systemd-bless-boot`.
 
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -26,6 +27,7 @@ const FEATURE_CONFIG_TIMEOUT: u64 = 1 << 0;
 const FEATURE_CONFIG_TIMEOUT_ONE_SHOT: u64 = 1 << 1;
 const FEATURE_ENTRY_DEFAULT: u64 = 1 << 2;
 const FEATURE_ENTRY_ONESHOT: u64 = 1 << 3;
+const FEATURE_BOOT_COUNTING: u64 = 1 << 4;
 const FEATURE_LOAD_DRIVER: u64 = 1 << 7;
 const FEATURE_SORT_KEY: u64 = 1 << 8;
 
@@ -112,6 +114,7 @@ pub fn init(clock: &Clock, origin: &Origin) {
         | FEATURE_CONFIG_TIMEOUT_ONE_SHOT
         | FEATURE_ENTRY_DEFAULT
         | FEATURE_ENTRY_ONESHOT
+        | FEATURE_BOOT_COUNTING
         | FEATURE_LOAD_DRIVER
         | FEATURE_SORT_KEY;
     set_raw(cstr16!("LoaderFeatures"), &features.to_le_bytes());
@@ -134,6 +137,12 @@ pub fn selected(clock: &Clock, id: &str) {
         cstr16!("LoaderTimeExecUSec"),
         &clock.since_reset_micros().to_string(),
     );
+}
+
+/// Where a counted entry's file now is, so `systemd-bless-boot` can find it
+/// and drop the counter once the system has booted successfully.
+pub fn boot_count_path(path: &str) {
+    set_str(cstr16!("LoaderBootCountPath"), path);
 }
 
 /// What the running OS asked of this boot.

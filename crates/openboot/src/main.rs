@@ -84,6 +84,25 @@ fn main() -> Status {
             .find(|g| g.contains(&default))
             .map_or(default, |g| g[0])
     };
+    let default = if found.entries.get(default).is_some_and(BootEntry::bad) {
+        // Boot counting gave up on it: fall back to the newest entry of its family
+        // that still boots (group heads are), or any that does.
+        let fallback = groups
+            .iter()
+            .find(|g| g.contains(&default))
+            .map(|g| g[0])
+            .filter(|&i| !found.entries[i].bad())
+            .or_else(|| found.entries.iter().position(|e| !e.bad()))
+            .unwrap_or(default);
+        log::warn!(
+            "{} failed to boot; defaulting to {}",
+            found.entries[default].id,
+            found.entries[fallback].id
+        );
+        fallback
+    } else {
+        default
+    };
     log::info!("{} entries, default {default}", found.entries.len());
 
     if cfg.timeout < 0 && !found.entries.is_empty() && input::poll().is_none() {
@@ -162,10 +181,16 @@ fn ui_entry(found: &Found, group: &[usize], art: &mut Art) -> ui::Entry {
     let e = &found.entries[group[0]];
     // A row is `name\tdetails`; a specialisation's name gains what its title adds, e.g. "(gaming)".
     let label = |m: &BootEntry| {
-        let (name, details) = match &m.version {
+        let (name, mut details) = match &m.version {
             Some(v) => scan::version_columns(v),
             None => (m.subtitle.clone(), None),
         };
+        if m.bad() {
+            details = Some(match details {
+                Some(d) => format!("Failed to boot · {d}"),
+                None => String::from("Failed to boot"),
+            });
+        }
         let name = match m.title.strip_prefix(e.title.as_str()) {
             _ if m.title == e.title => name,
             Some(extra) => format!("{name}{extra}"),
@@ -189,7 +214,23 @@ fn ui_entry(found: &Found, group: &[usize], art: &mut Art) -> ui::Entry {
     }
 }
 
+/// Counts this boot against the entry's tries by renaming its file.
+fn count_boot(e: &BootEntry) {
+    let Some(c) = &e.counter else { return };
+    let next = c.next_name();
+    let renamed = fs::Volume::open(e.device).and_then(|mut v| v.rename(&c.path, &next));
+    match renamed {
+        Ok(()) => {
+            let path = fs::join(fs::parent(&c.path), &next);
+            log::info!("boot counting: {} -> {path}", c.path);
+            bli::boot_count_path(&path);
+        }
+        Err(err) => log::warn!("boot counting: can't rename {}: {:?}", c.path, err.status()),
+    }
+}
+
 fn before_launch(found: &Found, i: usize, cfg: &Config, origin: &Origin, clock: &Clock) {
+    count_boot(&found.entries[i]);
     system::remember(&found.entries[i].key(&found.labels[i]));
     bli::selected(clock, &found.entries[i].id);
     if cfg.log {
