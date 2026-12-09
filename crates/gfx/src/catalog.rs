@@ -1,9 +1,18 @@
 //! Default tile artwork keyed by `os-release` `ID` (or a few loader names).
 
+use alloc::format;
 use alloc::string::String;
+use alloc::vec::Vec;
 
 use crate::color::hex;
 use crate::ui::Icon;
+
+mod builtin {
+    include!(concat!(env!("OUT_DIR"), "/builtin_icons.rs"));
+}
+
+/// The bundled rEFInd-style PNG icons, by file name (`os_arch.png`).
+pub use builtin::ICONS;
 
 const TABLE: &[(&str, &str, u32, u32)] = &[
     ("arch", "A", 0x2aa5e6, 0x0d5f94),
@@ -56,4 +65,29 @@ pub fn icon(id: &str, title: &str) -> Icon {
         top: hex(0x6a7a96),
         bottom: hex(0x343c4e),
     }
+}
+
+fn aliases(id: &str) -> &'static [&'static str] {
+    match id {
+        "windows" => &["win", "win8", "windows"],
+        "macos" => &["mac", "macos"],
+        "shell" => &["shell"],
+        "efi" => &["unknown"],
+        "opensuse" => &["suse", "opensuse"],
+        "rhel" => &["redhat", "rhel"],
+        "linuxmint" | "mint" => &["mint", "linuxmint"],
+        "systemd-boot" => &["systemd"],
+        _ => &[],
+    }
+}
+
+/// File names an icon theme may use for `os`, most specific first:
+/// `os_<id>.png`, rEFInd's aliases for it, then `<id>.png`.
+pub fn icon_names(os: &str) -> Vec<String> {
+    let id = os.to_ascii_lowercase();
+    let mut names = Vec::new();
+    names.push(format!("os_{id}.png"));
+    names.extend(aliases(&id).iter().map(|a| format!("os_{a}.png")));
+    names.push(format!("{id}.png"));
+    names
 }

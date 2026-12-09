@@ -18,10 +18,6 @@ use uefi::Handle;
 use crate::fs::{Volume, join};
 use crate::scan::{BootEntry, Origin};
 
-mod builtin {
-    include!(concat!(env!("OUT_DIR"), "/builtin_icons.rs"));
-}
-
 const MAX_FILE: u64 = 16 << 20;
 const MAX_ICON: u32 = 1024;
 const MAX_BACKGROUND: u32 = 4096;
@@ -31,20 +27,6 @@ pub struct Art {
     icon_dir: String,
     base_dir: String,
     cache: BTreeMap<(usize, String), Option<Image>>,
-}
-
-fn aliases(id: &str) -> &'static [&'static str] {
-    match id {
-        "windows" => &["win", "win8", "windows"],
-        "macos" => &["mac", "macos"],
-        "shell" => &["shell"],
-        "efi" => &["unknown"],
-        "opensuse" => &["suse", "opensuse"],
-        "rhel" => &["redhat", "rhel"],
-        "linuxmint" | "mint" => &["mint", "linuxmint"],
-        "systemd-boot" => &["systemd"],
-        _ => &[],
-    }
 }
 
 /// `\EFI\fedora\grubx64.efi` -> `\EFI\fedora\grubx64.png`; `\vmlinuz-linux` -> `\vmlinuz-linux.png`.
@@ -104,7 +86,7 @@ impl Art {
 
     fn builtin(&mut self, names: &[String]) -> Option<Image> {
         let (name, bytes) = names.iter().find_map(|n| {
-            builtin::ICONS
+            openboot_gfx::catalog::ICONS
                 .iter()
                 .find(|(b, _)| b.eq_ignore_ascii_case(n))
         })?;
@@ -127,11 +109,7 @@ impl Art {
         if let Some(img) = self.load(e.device, &beside(&e.path), MAX_ICON) {
             return Some(img);
         }
-        let id = e.os.to_ascii_lowercase();
-        let mut names: Vec<String> = Vec::new();
-        names.push(format!("os_{id}.png"));
-        names.extend(aliases(&id).iter().map(|a| format!("os_{a}.png")));
-        names.push(format!("{id}.png"));
+        let names = openboot_gfx::catalog::icon_names(&e.os);
         self.theme(&names).or_else(|| self.builtin(&names))
     }
 
