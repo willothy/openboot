@@ -10,6 +10,7 @@
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use uefi::proto::device_path::DevicePath;
 use uefi::proto::device_path::DevicePathNodeEnum;
@@ -30,6 +31,10 @@ const FEATURE_ENTRY_ONESHOT: u64 = 1 << 3;
 const FEATURE_BOOT_COUNTING: u64 = 1 << 4;
 const FEATURE_LOAD_DRIVER: u64 = 1 << 7;
 const FEATURE_SORT_KEY: u64 = 1 << 8;
+const FEATURE_SAVED_ENTRY: u64 = 1 << 9;
+
+/// Whether the default is `@saved`, so each boot records its entry.
+static SAVE_LAST_BOOTED: AtomicBool = AtomicBool::new(false);
 
 fn volatile() -> VariableAttributes {
     VariableAttributes::BOOTSERVICE_ACCESS | VariableAttributes::RUNTIME_ACCESS
@@ -45,6 +50,16 @@ fn utf16z(s: &str) -> Vec<u8> {
 fn set_raw(name: &CStr16, data: &[u8]) {
     if let Err(e) = runtime::set_variable(name, &LOADER, volatile(), data) {
         log::debug!("can't set {name}: {:?}", e.status());
+    }
+}
+
+fn set_persistent_str(name: &CStr16, value: &str) {
+    let attrs = volatile() | VariableAttributes::NON_VOLATILE;
+    if get_str(name).as_deref() == Some(value) {
+        return;
+    }
+    if let Err(e) = runtime::set_variable(name, &LOADER, attrs, &utf16z(value)) {
+        log::warn!("can't set {name}: {:?}", e.status());
     }
 }
 
@@ -116,7 +131,8 @@ pub fn init(clock: &Clock, origin: &Origin) {
         | FEATURE_ENTRY_ONESHOT
         | FEATURE_BOOT_COUNTING
         | FEATURE_LOAD_DRIVER
-        | FEATURE_SORT_KEY;
+        | FEATURE_SORT_KEY
+        | FEATURE_SAVED_ENTRY;
     set_raw(cstr16!("LoaderFeatures"), &features.to_le_bytes());
     set_str(cstr16!("LoaderImageIdentifier"), &origin.path);
     if let Some(uuid) = partition_uuid(origin.device) {
@@ -133,10 +149,20 @@ pub fn set_entries<'a>(ids: impl Iterator<Item = &'a str>) {
 /// Recorded just before the chosen image is started.
 pub fn selected(clock: &Clock, id: &str) {
     set_str(cstr16!("LoaderEntrySelected"), id);
+    if SAVE_LAST_BOOTED.load(Ordering::Relaxed) {
+        set_persistent_str(cstr16!("LoaderEntryLastBooted"), id);
+    }
     set_str(
         cstr16!("LoaderTimeExecUSec"),
         &clock.since_reset_micros().to_string(),
     );
+}
+
+/// Has each boot record its entry for `@saved` to pick next time, and returns
+/// the entry the last boot recorded.
+pub fn use_saved() -> Option<String> {
+    SAVE_LAST_BOOTED.store(true, Ordering::Relaxed);
+    get_str(cstr16!("LoaderEntryLastBooted")).map(|s| s.to_ascii_lowercase())
 }
 
 /// Where a counted entry's file now is, so `systemd-bless-boot` can find it
@@ -152,6 +178,8 @@ pub struct Requests {
     pub oneshot: Option<String>,
     /// `bootctl set-default`: an id glob.
     pub default: Option<String>,
+    /// `bootctl set-default @saved`: boot whatever booted last.
+    pub saved: bool,
     /// `bootctl set-timeout`, in openboot's terms (seconds; 0 waits; -1 boots at once).
     pub timeout: Option<i32>,
     /// `systemctl reboot --boot-loader-menu=`: show the menu, with this timeout; consumed.
@@ -159,11 +187,12 @@ pub struct Requests {
 }
 
 pub fn requests() -> Requests {
+    let default = get_str(cstr16!("LoaderEntryDefault")).map(|s| s.to_ascii_lowercase());
+    let saved = default.as_deref() == Some("@saved");
     let r = Requests {
         oneshot: take_str(cstr16!("LoaderEntryOneShot")).map(|s| s.to_ascii_lowercase()),
-        default: get_str(cstr16!("LoaderEntryDefault"))
-            .map(|s| s.to_ascii_lowercase())
-            .filter(|s| s != "@saved"),
+        default: default.filter(|_| !saved),
+        saved,
         timeout: get_str(cstr16!("LoaderConfigTimeout")).and_then(|v| parse_timeout(&v)),
         timeout_oneshot: take_str(cstr16!("LoaderConfigTimeoutOneShot")).and_then(|v| {
             match parse_timeout(&v) {
@@ -175,6 +204,7 @@ pub fn requests() -> Requests {
     };
     if r.oneshot.is_some()
         || r.default.is_some()
+        || r.saved
         || r.timeout.is_some()
         || r.timeout_oneshot.is_some()
     {

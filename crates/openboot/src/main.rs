@@ -154,7 +154,13 @@ fn default_index(cfg: &Config, requests: &bli::Requests, found: &Found) -> (usiz
         }
         i
     };
-    if let Some(i) = by_id(&requests.oneshot).or_else(|| by_id(&requests.default)) {
+    // Even a one-shot boot is recorded for @saved, so this comes first.
+    let saved = requests.saved || matches!(&cfg.default, DefaultEntry::Name(n) if n == "@saved");
+    let last_booted = if saved { bli::use_saved() } else { None };
+    if let Some(i) = by_id(&requests.oneshot)
+        .or_else(|| by_id(&requests.default))
+        .or_else(|| by_id(&last_booted))
+    {
         return (i, true);
     }
     let by_key = |key: &str| {
@@ -165,7 +171,9 @@ fn default_index(cfg: &Config, requests: &bli::Requests, found: &Found) -> (usiz
     };
     let pick = match &cfg.default {
         DefaultEntry::Index(i) => Some(i.saturating_sub(1)),
-        DefaultEntry::Name(n) if n == "last" => system::last_entry().and_then(|k| by_key(&k)),
+        DefaultEntry::Name(n) if n == "last" || n == "@saved" => {
+            system::last_entry().and_then(|k| by_key(&k))
+        }
         DefaultEntry::Name(n) => {
             let n = n.to_ascii_lowercase();
             entries.iter().position(|e| {
