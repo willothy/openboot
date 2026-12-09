@@ -30,6 +30,9 @@ zero-config dual boot) and pairs it with a smooth, resolution-independent UI.
   specialisation.
 - **NixOS module.** `boot.loader.openboot` installs openboot and writes boot
   entries for each generation, or sits on top of lanzaboote for Secure Boot.
+- **Mouse and touch.** Hover picks an entry, a version or a system action,
+  a click or tap starts it, and the wheel moves through entries or versions.
+  The pointer appears when the mouse moves and hides again on a key press.
 - **systemd's Boot Loader Interface.** `bootctl status` and `bootctl list`
   report openboot, its ESP and the booted entry; `systemd-analyze` includes
   the time spent in it; and `bootctl set-default`, `set-oneshot`,
@@ -72,6 +75,10 @@ Without Nix, install qemu, OVMF, gptfdisk, dosfstools and mtools and set
 `OVMF_CODE`/`OVMF_VARS` if OVMF is not in a standard location. The Secure Boot
 recipes also need openssl, sbsigntool and virt-firmware, plus `OVMF_SB_CODE`,
 `OVMF_SB_VARS` (a Secure Boot OVMF build) and `SHIM_EFI` (an unsigned shim).
+
+OVMF has no mouse drivers, so the dev shell also builds EDK2's USB mouse and
+tablet drivers and sets `EDK2_MOUSE_DRIVERS`; the VM recipes put them in
+`drivers_x64` for openboot to load. The VMs have a USB mouse and tablet.
 
 ## Installing
 
