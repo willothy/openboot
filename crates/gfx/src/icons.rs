@@ -8,6 +8,8 @@ pub enum Glyph {
     Power,
     Restart,
     Firmware,
+    Lock,
+    Unlock,
 }
 
 fn fx(v: f32) -> i64 {
@@ -133,5 +135,26 @@ pub fn render(glyph: Glyph, size: i32, stroke: f32) -> Mask {
                 edge_coverage(solid.max(hole - r))
             })
         }
+        Glyph::Lock | Glyph::Unlock => {
+            let open = glyph == Glyph::Unlock;
+            let ra = u * 38 / 100;
+            let cy = -u * 28 / 100 - if open { u * 18 / 100 } else { 0 };
+            let arc = Arc::new(core::f32::consts::FRAC_PI_2, ra, rb);
+            let left = segment_sdf_from((-ra, cy), (-ra, 0), rb);
+            let right_end = if open { cy + u * 10 / 100 } else { 0 };
+            let right = segment_sdf_from((ra, cy), (ra, right_end), rb);
+            let (bcy, bhw, bhh) = (u * 38 / 100, u * 62 / 100, u * 42 / 100);
+            let key = u * 12 / 100;
+            Mask::from_fn(size, size, |x, y| {
+                let shackle = arc.sdf(x, cy - y).min(left(x, y)).min(right(x, y));
+                let body = rounded_box_sdf(x, y - bcy, bhw, bhh, u * 14 / 100);
+                let body = body.max(key - len(x, y - bcy + u * 4 / 100));
+                edge_coverage(shackle.min(body))
+            })
+        }
     }
+}
+
+fn segment_sdf_from(a: (i64, i64), b: (i64, i64), r: i64) -> impl Fn(i64, i64) -> i64 {
+    move |x, y| segment_sdf(x, y, a, b, r)
 }
