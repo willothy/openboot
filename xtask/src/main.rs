@@ -2,12 +2,16 @@
 //!
 //!   cargo xtask build [--release] [--arch x86_64|aarch64]
 //!   cargo xtask esp   [--release] [--demo] [--kernel PATH [--initrd PATH] [--cmdline STR]]
-//!   cargo xtask run   [esp options] [--res WxH] [--headless] [--monitor SOCKET]
+//!   cargo xtask disk  [esp options]
+//!   cargo xtask run   [esp options] [--disk] [--fresh] [--res WxH] [--headless] [--monitor SOCKET]
 //!
 //! `run` boots the ESP in QEMU with OVMF. Firmware is found via `$OVMF_CODE` and
 //! `$OVMF_VARS`, `$OVMF_DIR`, or common distro paths. `--demo` adds copies of
 //! openboot as fake vendor loaders so there is something to choose from;
-//! `--kernel` adds a BLS entry for a real EFI-stub kernel.
+//! `--kernel` adds a BLS entry for a real EFI-stub kernel. `--disk` boots from a
+//! GPT disk image with a FAT32 ESP (needs sgdisk, mkfs.vfat and mcopy) instead of
+//! QEMU's virtual FAT folder, so device paths look like real hardware. `--fresh`
+//! resets the VM's NVRAM.
 
 use std::env;
 use std::fs;
@@ -24,10 +28,12 @@ struct Opts {
     res: Option<(u32, u32)>,
     headless: bool,
     monitor: Option<PathBuf>,
+    disk: bool,
+    fresh: bool,
 }
 
 fn usage() -> ! {
-    eprintln!("usage: cargo xtask <build|esp|run> [--release] [--arch x86_64|aarch64] [--demo] [--kernel PATH] [--initrd PATH] [--cmdline STR] [--res WxH] [--headless] [--monitor SOCKET]");
+    eprintln!("usage: cargo xtask <build|esp|disk|run> [--release] [--arch x86_64|aarch64] [--demo] [--kernel PATH] [--initrd PATH] [--cmdline STR] [--disk] [--fresh] [--res WxH] [--headless] [--monitor SOCKET]");
     exit(2)
 }
 
@@ -42,6 +48,8 @@ fn parse(args: &[String]) -> Opts {
         res: None,
         headless: false,
         monitor: None,
+        disk: false,
+        fresh: false,
     };
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -54,6 +62,8 @@ fn parse(args: &[String]) -> Opts {
             "--initrd" => o.initrd = Some(val().into()),
             "--cmdline" => o.cmdline = val(),
             "--headless" => o.headless = true,
+            "--disk" => o.disk = true,
+            "--fresh" => o.fresh = true,
             "--monitor" => o.monitor = Some(val().into()),
             "--res" => {
                 let v = val();
@@ -142,6 +152,43 @@ fn esp(o: &Opts, debugcon: bool) -> PathBuf {
     esp
 }
 
+fn dir_size(p: &Path) -> u64 {
+    fs::read_dir(p)
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| match e.metadata() {
+                    Ok(m) if m.is_dir() => dir_size(&e.path()),
+                    Ok(m) => m.len(),
+                    Err(_) => 0,
+                })
+                .sum()
+        })
+        .unwrap_or(0)
+}
+
+/// Builds a GPT disk image whose first partition is a FAT32 ESP holding `esp`.
+fn disk(esp: &Path, arch: &str) -> PathBuf {
+    const MIB: u64 = 1 << 20;
+    let img = root().join("target").join(format!("disk-{arch}.img"));
+    let esp_mib = (dir_size(esp) / MIB + 64).max(100);
+    let total = (esp_mib + 2) * MIB;
+    let _ = fs::remove_file(&img);
+    fs::File::create(&img).and_then(|f| f.set_len(total)).unwrap_or_else(|e| {
+        eprintln!("create {}: {e}", img.display());
+        exit(1)
+    });
+    let img_s = img.display().to_string();
+    run(Command::new("sgdisk").args(["-o", "-n", &format!("1:2048:+{esp_mib}M"), "-t", "1:ef00", "-c", "1:EFI system partition", &img_s]));
+    let offset = 2048 * 512;
+    run(Command::new("mkfs.vfat").args(["-F", "32", "-n", "ESP", "--offset", "2048", &img_s, &(esp_mib * 1024).to_string()]));
+    let target = format!("{img_s}@@{offset}");
+    for entry in fs::read_dir(esp).unwrap().flatten() {
+        run(Command::new("mcopy").args(["-s", "-Q", "-i", &target]).arg(entry.path()).arg("::/"));
+    }
+    println!("disk image at {}", img.display());
+    img
+}
+
 fn firmware(arch: &str) -> (PathBuf, PathBuf) {
     if let (Ok(c), Ok(v)) = (env::var("OVMF_CODE"), env::var("OVMF_VARS")) {
         return (c.into(), v.into());
@@ -177,6 +224,9 @@ fn qemu(o: &Opts) {
     let esp = esp(o, true);
     let (code, vars_template) = firmware(&o.arch);
     let vars = root().join("target").join(format!("vars-{}.fd", o.arch));
+    if o.fresh {
+        let _ = fs::remove_file(&vars);
+    }
     if !vars.exists() {
         copy(&vars_template, &vars);
         let mut perms = fs::metadata(&vars).unwrap().permissions();
@@ -200,15 +250,38 @@ fn qemu(o: &Opts) {
     }
     cmd.args(["-m", "1024", "-smp", "2", "-net", "none", "-serial", "stdio"])
         .args(["-drive", &format!("if=pflash,format=raw,readonly=on,file={}", code.display())])
-        .args(["-drive", &format!("if=pflash,format=raw,file={}", vars.display())])
-        .args(["-drive", &format!("format=raw,file=fat:rw:{}", esp.display())]);
+        .args(["-drive", &format!("if=pflash,format=raw,file={}", vars.display())]);
+    if o.disk {
+        let img = disk(&esp, &o.arch);
+        cmd.args(["-drive", &format!("if=none,id=boot,format=raw,file={}", img.display())])
+            .args(["-device", "virtio-blk-pci,drive=boot,bootindex=0"]);
+    } else {
+        cmd.args(["-drive", &format!("format=raw,file=fat:rw:{}", esp.display())]);
+    }
     if o.headless {
         cmd.args(["-display", "none"]);
     }
     if let Some(m) = &o.monitor {
         cmd.args(["-monitor", &format!("unix:{},server,nowait", m.display())]);
     }
+    let shown: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+    eprintln!("+ {} {}", cmd.get_program().to_string_lossy(), shown.join(" "));
+    exec(cmd);
+}
+
+/// Replaces this process with `cmd`, so stopping xtask stops the VM too.
+#[cfg(unix)]
+fn exec(mut cmd: Command) -> ! {
+    use std::os::unix::process::CommandExt;
+    let err = cmd.exec();
+    eprintln!("failed to run {:?}: {err}", cmd.get_program());
+    exit(1)
+}
+
+#[cfg(not(unix))]
+fn exec(mut cmd: Command) -> ! {
     run(&mut cmd);
+    exit(0)
 }
 
 fn main() {
@@ -222,6 +295,10 @@ fn main() {
         }
         "esp" => {
             esp(&o, false);
+        }
+        "disk" => {
+            let e = esp(&o, false);
+            disk(&e, &o.arch);
         }
         "run" => qemu(&o),
         _ => usage(),
