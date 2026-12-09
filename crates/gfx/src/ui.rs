@@ -77,6 +77,12 @@ impl Tool {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lock {
+    Locked,
+    Unlocked,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Input {
     Left,
     Right,
@@ -203,6 +209,7 @@ struct Metrics {
     hint_y: i32,
     brand_size: u16,
     header_y: i32,
+    lock_size: i32,
     progress_w: i32,
     progress_h: i32,
 }
@@ -247,6 +254,7 @@ impl Metrics {
             hint_y: h - px(40.0),
             brand_size: pt(18.0),
             header_y: px(52.0),
+            lock_size: px(22.0),
             progress_w: px(320.0),
             progress_h: px(6.0).max(3),
         }
@@ -294,6 +302,7 @@ struct Masks {
     tool_ring: Mask,
     tool_plate: Mask,
     tool_glyphs: Vec<Mask>,
+    lock: Option<Mask>,
     bar: Mask,
     progress: Mask,
 }
@@ -316,6 +325,7 @@ impl Masks {
                 .iter()
                 .map(|t| icons::render(t.tool.glyph(), m.tool_icon, (2.2 * m.s).max(1.5)))
                 .collect(),
+            lock: None,
             bar: Mask::rounded_rect(m.bar_w, m.bar_h, m.bar_h / 2),
             progress: Mask::rounded_rect(m.progress_w, m.progress_h, m.progress_h / 2),
         }
@@ -370,6 +380,7 @@ enum Kind {
     Tool { i: usize, x: i32, y: i32, alpha: u32, focus: u32, disc: bool },
     ToolRing { x: i32, y: i32, alpha: u32 },
     ToolPlate { x: i32, y: i32, alpha: u32 },
+    Lock { x: i32, y: i32, alpha: u32 },
     Text { weight: Weight, size: u16, x: i32, baseline: i32, text: String, color: u32, alpha: u32 },
     Bar { kind: BarKind, x: i32, y: i32, fill: i32, alpha: u32 },
 }
@@ -438,7 +449,7 @@ pub struct Ui {
     countdown_cancelled: Option<f32>,
     notice: Option<(String, f32)>,
     clock: String,
-    status: String,
+    lock: Option<Lock>,
 
     prev: Vec<(Rect, u64)>,
     prev_fade: u32,
@@ -513,7 +524,7 @@ impl Ui {
             countdown_cancelled: None,
             notice: None,
             clock: String::new(),
-            status: String::new(),
+            lock: None,
             prev: Vec::new(),
             prev_fade: u32::MAX,
             dirty: Vec::new(),
@@ -549,9 +560,16 @@ impl Ui {
         self.clock = s;
     }
 
-    /// Short status shown in the header beside the clock, e.g. "Secure Boot".
-    pub fn set_status(&mut self, s: String) {
-        self.status = s;
+    /// Shows a padlock in the header: closed for enforced Secure Boot, open for setup mode.
+    pub fn set_lock(&mut self, lock: Option<Lock>) {
+        self.lock = lock;
+        self.masks.lock = lock.map(|l| {
+            let glyph = match l {
+                Lock::Locked => icons::Glyph::Lock,
+                Lock::Unlocked => icons::Glyph::Unlock,
+            };
+            icons::render(glyph, self.m.lock_size, (1.8 * self.m.s).max(1.2))
+        });
     }
 
     pub fn notify(&mut self, msg: String) {
@@ -983,10 +1001,16 @@ impl Ui {
             let w = self.typo.measure(Weight::Regular, m.brand_size, &clock).width;
             self.push_text(&mut nodes, 31, Weight::Regular, m.brand_size, (self.w - w) / 2, m.header_y, &clock, self.cfg.theme.text_dim, chrome);
         }
-        if !self.status.is_empty() {
-            let status = self.status.clone();
-            let w = self.typo.measure(Weight::Regular, m.hint_size, &status).width;
-            self.push_text(&mut nodes, 33, Weight::Regular, m.hint_size, self.w - m.margin - w, m.header_y, &status, self.cfg.theme.accent, chrome * 0.8);
+        if let Some(lock) = self.lock {
+            let size = m.lock_size;
+            let x = self.w - m.margin - size;
+            let y = m.header_y - (m.brand_size as i32 * 36 / 100) - size / 2;
+            let alpha = alpha_f(chrome * 0.85);
+            nodes.push(Node {
+                bbox: Rect::new(x, y, size, size),
+                key: Key::new().add(33).add(lock as i64).add(alpha).0,
+                kind: Kind::Lock { x, y, alpha },
+            });
         }
         let hint = match self.row {
             Row::Entries => "←  →  Choose        Enter  Boot        ↓  System",
@@ -1170,6 +1194,11 @@ impl Painter<'_> {
             }
             Kind::ToolRing { x, y, alpha } => {
                 self.frame.draw_mask(&mk.tool_ring, x, y, self.theme.accent, alpha);
+            }
+            Kind::Lock { x, y, alpha } => {
+                if let Some(g) = &mk.lock {
+                    self.frame.draw_mask(g, x, y, self.theme.text_dim, alpha);
+                }
             }
             Kind::ToolPlate { x, y, alpha } => {
                 self.frame.draw_mask(&mk.tool_plate, x, y, self.theme.text, mul8(alpha, 26));

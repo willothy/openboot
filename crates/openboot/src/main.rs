@@ -73,11 +73,13 @@ fn main() -> Status {
     };
     logger::graphics_started();
     let mut app = App::new(display, &found, default, &cfg, &origin);
-    if sb.setup_mode {
-        app.ui.set_status(String::from("Setup Mode"));
+    app.ui.set_lock(if sb.setup_mode {
+        Some(ui::Lock::Unlocked)
     } else if sb.enabled {
-        app.ui.set_status(String::from("Secure Boot"));
-    }
+        Some(ui::Lock::Locked)
+    } else {
+        None
+    });
     if let Some(e) = cfg_error {
         app.ui.notify(e);
     }
