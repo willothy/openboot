@@ -13,6 +13,7 @@ pub mod background;
 pub mod canvas;
 pub mod color;
 pub mod geom;
+pub mod icons;
 pub mod mask;
 pub mod text;
 
