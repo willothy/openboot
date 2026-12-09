@@ -22,6 +22,9 @@ pub const ARCH: &str = "aa64";
 
 #[derive(Clone, Debug)]
 pub struct BootEntry {
+    /// The Boot Loader Specification id: the entry's file name, or `auto-*` for
+    /// discovered firmware tools and OSes, as systemd-boot names them.
+    pub id: String,
     pub title: String,
     pub subtitle: String,
     /// Icon id, usually an `os-release` `ID`.
@@ -205,6 +208,7 @@ fn manual(volumes: &mut [Volume], origin: &Origin, m: &ManualEntry) -> Option<(B
     };
     Some((
         BootEntry {
+            id: format!("manual-{}", m.title.to_ascii_lowercase().replace(' ', "-")),
             title: m.title.clone(),
             subtitle: format!("{} · {}", file_name(&path), display_label(&vol.label)),
             os,
@@ -243,6 +247,7 @@ impl VolumeScan<'_> {
         }
         log::info!("  {title} -> {path}");
         self.out.push(BootEntry {
+            id: file_name(&path).to_ascii_lowercase(),
             subtitle: format!("{detail} · {}", self.label()),
             title,
             os,
@@ -264,6 +269,7 @@ impl VolumeScan<'_> {
             os: String,
             path: String,
             opts: Option<String>,
+            id: String,
             family: String,
             version: Option<String>,
         }
@@ -304,11 +310,12 @@ impl VolumeScan<'_> {
             };
             let opts = (!opts.is_empty()).then(|| core::mem::take(&mut opts).join(" "));
             let family = bls.sort_key.clone().unwrap_or_else(|| title.clone());
-            found.push(Found { title, detail, os, path, opts, family, version });
+            found.push(Found { title, detail, os, path, opts, id: f.name.to_ascii_lowercase(), family, version });
         }
         found.sort_by(|a, b| version_cmp(&b.detail, &a.detail));
         for f in found {
             if let Some(e) = self.push(f.title, &f.detail, f.os, f.path, f.opts) {
+                e.id = f.id;
                 e.family = Some(f.family);
                 e.version = f.version;
             }
@@ -368,8 +375,10 @@ impl VolumeScan<'_> {
             }
             if lower == "microsoft" {
                 let p = "\\EFI\\Microsoft\\Boot\\bootmgfw.efi";
-                if self.vol.exists(p) {
-                    self.push(String::from("Windows"), "Windows Boot Manager", String::from("windows"), p.to_string(), None);
+                if self.vol.exists(p)
+                    && let Some(e) = self.push(String::from("Windows"), "Windows Boot Manager", String::from("windows"), p.to_string(), None)
+                {
+                    e.id = String::from("auto-windows");
                 }
                 continue;
             }
@@ -399,8 +408,10 @@ impl VolumeScan<'_> {
 
     fn macos(&mut self) {
         let p = "\\System\\Library\\CoreServices\\boot.efi";
-        if self.vol.exists(p) {
-            self.push(String::from("macOS"), "boot.efi", String::from("macos"), p.to_string(), None);
+        if self.vol.exists(p)
+            && let Some(e) = self.push(String::from("macOS"), "boot.efi", String::from("macos"), p.to_string(), None)
+        {
+            e.id = String::from("auto-osx");
         }
     }
 
@@ -413,7 +424,9 @@ impl VolumeScan<'_> {
         for p in candidates {
             if self.vol.exists(&p) {
                 let name = file_name(&p).to_string();
-                self.push(String::from("UEFI Shell"), &name, String::from("shell"), p, None);
+                if let Some(e) = self.push(String::from("UEFI Shell"), &name, String::from("shell"), p, None) {
+                    e.id = String::from("auto-efi-shell");
+                }
                 break;
             }
         }

@@ -52,6 +52,11 @@ impl Clock {
         (ticks * 1_000_000 / self.hz as u128) as u64
     }
 
+    /// Time since the counter started, roughly since reset: systemd's `LoaderTime*USec` base.
+    pub fn since_reset_micros(&self) -> u64 {
+        (counter() as u128 * 1_000_000 / self.hz as u128) as u64
+    }
+
     pub fn now(&self) -> f32 {
         self.micros() as f32 / 1_000_000.0
     }

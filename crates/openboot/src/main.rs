@@ -4,6 +4,7 @@
 extern crate alloc;
 
 mod art;
+mod bli;
 mod clock;
 mod config;
 mod display;
@@ -50,30 +51,38 @@ fn main() -> Status {
         return Status::LOAD_ERROR;
     };
     log::info!("loaded from {}", origin.path);
+    let clock = Clock::new();
+    bli::init(&clock, &origin);
 
     let sb = secureboot::state();
     log::info!("secure boot: {}{}{}", if sb.enabled { "enabled" } else { "disabled" }, if sb.setup_mode { ", setup mode" } else { "" }, if sb.shim { ", started by shim" } else { "" });
-    let (cfg, cfg_error) = load_config(&origin);
+    let (mut cfg, cfg_error) = load_config(&origin);
+    let requests = bli::requests();
+    if let Some(t) = requests.timeout_oneshot.or(requests.timeout) {
+        cfg.timeout = t;
+    }
     if cfg.scan.drivers {
         drivers::load(&origin);
     }
     let mut volumes = fs::volumes();
     let found = scan::scan(&mut volumes, &origin, &cfg);
     drop(volumes);
-    let default = default_index(&cfg, &found);
+    bli::set_entries(found.entries.iter().map(|e| e.id.as_str()));
+    let groups = scan::group(&found.entries);
+    let (default, pinned) = default_index(&cfg, &requests, &found);
+    let default = if pinned { default } else { groups.iter().find(|g| g.contains(&default)).map_or(default, |g| g[0]) };
     log::info!("{} entries, default {default}", found.entries.len());
 
     if cfg.timeout < 0 && !found.entries.is_empty() && input::poll().is_none() {
-        boot_now(&found, default, &cfg, &origin);
+        boot_now(&found, default, &cfg, &origin, &clock);
     }
 
     let Some(display) = Display::open(cfg.resolution()) else {
         log::warn!("no graphics output; booting the default entry");
-        return text_fallback(&found, default, &cfg, &origin);
+        return text_fallback(&found, default, &cfg, &origin, &clock);
     };
     logger::graphics_started();
-    let groups = scan::group(&found.entries);
-    let mut app = App::new(display, &found, &groups, default, &cfg, &origin);
+    let mut app = App::new(display, clock, &found, &groups, default, &cfg, &origin);
     app.ui.set_lock(if sb.setup_mode {
         Some(ui::Lock::Unlocked)
     } else if sb.enabled {
@@ -98,8 +107,21 @@ fn load_config(origin: &Origin) -> (Config, Option<String>) {
     }
 }
 
-fn default_index(cfg: &Config, found: &Found) -> usize {
+/// The entry to boot by default, and whether the OS asked for exactly that one
+/// rather than for its tile.
+fn default_index(cfg: &Config, requests: &bli::Requests, found: &Found) -> (usize, bool) {
     let entries = &found.entries;
+    let by_id = |pattern: &Option<String>| {
+        let pattern = pattern.as_deref()?;
+        let i = entries.iter().position(|e| bli::glob(pattern, &e.id));
+        if i.is_none() {
+            log::warn!("no entry matches {pattern}");
+        }
+        i
+    };
+    if let Some(i) = by_id(&requests.oneshot).or_else(|| by_id(&requests.default)) {
+        return (i, true);
+    }
     let by_key = |key: &str| {
         entries
             .iter()
@@ -116,7 +138,7 @@ fn default_index(cfg: &Config, found: &Found) -> usize {
             })
         }
     };
-    pick.filter(|&i| i < entries.len()).unwrap_or(0)
+    (pick.filter(|&i| i < entries.len()).unwrap_or(0), false)
 }
 
 fn ui_entry(found: &Found, group: &[usize], art: &mut Art) -> ui::Entry {
@@ -134,8 +156,9 @@ fn ui_entry(found: &Found, group: &[usize], art: &mut Art) -> ui::Entry {
     }
 }
 
-fn before_launch(found: &Found, i: usize, cfg: &Config, origin: &Origin) {
+fn before_launch(found: &Found, i: usize, cfg: &Config, origin: &Origin, clock: &Clock) {
     system::remember(&found.entries[i].key(&found.labels[i]));
+    bli::selected(clock, &found.entries[i].id);
     if cfg.log {
         write_log(origin);
     }
@@ -161,12 +184,12 @@ fn write_log(origin: &Origin) {
     }
 }
 
-fn boot_now(found: &Found, i: usize, cfg: &Config, origin: &Origin) {
+fn boot_now(found: &Found, i: usize, cfg: &Config, origin: &Origin, clock: &Clock) {
     let e = &found.entries[i];
     log::info!("booting {} ({})", e.title, e.path);
     match launch::load(e.device, &e.path, e.options.as_deref(), |_| {}) {
         Ok(loaded) => {
-            before_launch(found, i, cfg, origin);
+            before_launch(found, i, cfg, origin, clock);
             if let Err(err) = launch::start(loaded) {
                 log::error!("{}: {err}", e.title);
             }
@@ -175,7 +198,7 @@ fn boot_now(found: &Found, i: usize, cfg: &Config, origin: &Origin) {
     }
 }
 
-fn text_fallback(found: &Found, default: usize, cfg: &Config, origin: &Origin) -> Status {
+fn text_fallback(found: &Found, default: usize, cfg: &Config, origin: &Origin, clock: &Clock) -> Status {
     if found.entries.is_empty() {
         log::error!("no boot entries found");
         boot::stall(Duration::from_secs(10));
@@ -191,7 +214,7 @@ fn text_fallback(found: &Found, default: usize, cfg: &Config, origin: &Origin) -
     if let Some(ui::Input::Char(c @ '1'..='9')) = input::poll() {
         choice = (c as usize - '1' as usize).min(found.entries.len() - 1);
     }
-    boot_now(found, choice, cfg, origin);
+    boot_now(found, choice, cfg, origin, clock);
     Status::LOAD_ERROR
 }
 
@@ -205,13 +228,20 @@ struct App {
 }
 
 impl App {
-    fn new(display: Display, found: &Found, groups: &[Vec<usize>], default: usize, cfg: &Config, origin: &Origin) -> Self {
-        let clock = Clock::new();
+    fn new(display: Display, clock: Clock, found: &Found, groups: &[Vec<usize>], default: usize, cfg: &Config, origin: &Origin) -> Self {
         let (w, h) = display.size();
         let typo = Typography::new(REGULAR, SEMIBOLD).expect("bundled fonts are valid");
         let mut art = Art::new(origin, &cfg.display.icons);
-        let entries: Vec<ui::Entry> = groups.iter().map(|g| ui_entry(found, g, &mut art)).collect();
-        let default = groups.iter().position(|g| g.contains(&default)).unwrap_or(0);
+        let mut entries: Vec<ui::Entry> = groups.iter().map(|g| ui_entry(found, g, &mut art)).collect();
+        let (default, default_version) = groups
+            .iter()
+            .enumerate()
+            .find_map(|(g, members)| Some((g, members.iter().position(|&i| i == default)?)))
+            .unwrap_or((0, 0));
+        if default_version > 0 {
+            let e = &found.entries[groups[default][default_version]];
+            entries[default].subtitle = e.version.clone().unwrap_or_else(|| e.subtitle.clone());
+        }
         let mut tools = Vec::new();
         if system::firmware_setup_supported() {
             tools.push(Tool::Firmware);
@@ -228,6 +258,7 @@ impl App {
         let ui_cfg = ui::Config {
             timeout: (cfg.timeout > 0).then_some(cfg.timeout as f32),
             default,
+            default_version,
             animations: cfg.display.animations,
             scale: cfg.display.scale,
             theme,
@@ -336,7 +367,7 @@ impl App {
             self.frame();
             self.pace(started);
         }
-        before_launch(found, i, cfg, origin);
+        before_launch(found, i, cfg, origin, &self.clock);
         let result = launch::start(loaded);
         self.display.restore();
         let msg = match result {
