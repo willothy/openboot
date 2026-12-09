@@ -91,7 +91,10 @@ Icons are looked up in this order:
 2. a PNG beside the loader: `\EFI\fedora\grubx64.png`, `\vmlinuz-linux.png`
 3. `os_<id>.png` or `<id>.png` in the icon directory (`icons/` next to
    openboot by default), with rEFInd's aliases such as `os_win.png`
-4. a generated monogram tile
+4. the built-in icons: 34 OS logos from the MIT-licensed
+   [Catppuccin rEFInd theme](https://github.com/catppuccin/refind) (Mocha),
+   compiled in so common systems get an icon with nothing on the ESP
+5. a generated monogram tile
 
 Tools use `func_reset.png`, `func_shutdown.png` and `func_firmware.png`.
 `[display] background` sets a wallpaper. Copying a rEFInd theme's `icons/`
@@ -107,4 +110,5 @@ animations and accent, scan sources, drivers, hide rules, and manual
 ## License
 
 MIT OR Apache-2.0. The bundled Inter font is under the SIL Open Font License
-(`assets/fonts/OFL.txt`).
+(`assets/fonts/OFL.txt`), and the built-in icons are MIT-licensed by Catppuccin
+(`assets/icons/LICENSE`).

@@ -2,8 +2,9 @@
 //!
 //! An entry's icon is the first of: an explicit `icon = "*.png"` on a manual
 //! entry; a PNG beside the loader (`grubx64.png`, `vmlinuz-linux.png`); or
-//! `os_<id>.png` / `<id>.png` in the icon directory. Tools use rEFInd's
-//! `func_*.png` names. Without a match the UI draws a monogram tile.
+//! `os_<id>.png` / `<id>.png` in the icon directory; then the built-in OS
+//! icons. Tools use rEFInd's `func_*.png` names. Without a match the UI draws a
+//! monogram tile.
 
 use alloc::collections::BTreeMap;
 use alloc::format;
@@ -16,6 +17,10 @@ use uefi::Handle;
 
 use crate::fs::{join, Volume};
 use crate::scan::{BootEntry, Origin};
+
+mod builtin {
+    include!(concat!(env!("OUT_DIR"), "/builtin_icons.rs"));
+}
 
 const MAX_FILE: u64 = 16 << 20;
 const MAX_ICON: u32 = 1024;
@@ -36,7 +41,8 @@ fn aliases(id: &str) -> &'static [&'static str] {
         "efi" => &["unknown"],
         "opensuse" => &["suse", "opensuse"],
         "rhel" => &["redhat", "rhel"],
-        "linuxmint" => &["mint", "linuxmint"],
+        "linuxmint" | "mint" => &["mint", "linuxmint"],
+        "systemd-boot" => &["systemd"],
         _ => &[],
     }
 }
@@ -94,6 +100,19 @@ impl Art {
         names.iter().find_map(|n| self.load(self.origin, &join(&dir, n), MAX_ICON))
     }
 
+    fn builtin(&mut self, names: &[String]) -> Option<Image> {
+        let (name, bytes) = names
+            .iter()
+            .find_map(|n| builtin::ICONS.iter().find(|(b, _)| b.eq_ignore_ascii_case(n)))?;
+        let key = (0, format!("builtin:{name}"));
+        if let Some(hit) = self.cache.get(&key) {
+            return hit.clone();
+        }
+        let img = Image::decode_png_limited(bytes, MAX_ICON).ok();
+        self.cache.insert(key, img.clone());
+        img
+    }
+
     pub fn entry(&mut self, e: &BootEntry) -> Option<Image> {
         if let Some(p) = &e.icon_path {
             let path = resolve(&self.base_dir, p);
@@ -107,7 +126,7 @@ impl Art {
         names.push(format!("os_{id}.png"));
         names.extend(aliases(&id).iter().map(|a| format!("os_{a}.png")));
         names.push(format!("{id}.png"));
-        self.theme(&names)
+        self.theme(&names).or_else(|| self.builtin(&names))
     }
 
     pub fn tool(&mut self, t: Tool) -> Option<Image> {
