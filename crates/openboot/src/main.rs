@@ -180,6 +180,7 @@ struct App {
     clock: Clock,
     clock_enabled: bool,
     last_tick: u64,
+    slow_frames: u32,
 }
 
 impl App {
@@ -207,7 +208,9 @@ impl App {
             theme,
             ..ui::Config::default()
         };
+        let t0 = clock.micros();
         let mut ui = Ui::new(w, h, typo, entries, tools, ui_cfg, clock.now());
+        log::info!("ui ready in {} ms", (clock.micros() - t0) / 1000);
         if cfg.display.clock {
             ui.set_clock(system::clock_text().unwrap_or_default());
         }
@@ -216,6 +219,7 @@ impl App {
             ui,
             clock_enabled: cfg.display.clock,
             last_tick: clock.micros(),
+            slow_frames: 0,
             clock,
         }
     }
@@ -230,7 +234,13 @@ impl App {
         }
         let action = self.ui.update(now as f32 / 1_000_000.0);
         let (frame, dirty) = self.ui.render();
+        let area: i64 = dirty.iter().map(|r| r.area()).sum();
         self.display.present(frame, dirty);
+        let spent = self.clock.micros() - now;
+        if spent > 40_000 && self.slow_frames < 20 {
+            self.slow_frames += 1;
+            log::debug!("slow frame: {} ms, {area} px", spent / 1000);
+        }
         action
     }
 
