@@ -145,7 +145,7 @@ fn demo_generations(esp: &Path) {
     for g in 37..=42 {
         let entry = |name: &str, title: &str| {
             let text = format!(
-                "title {title}\nversion Generation {g} NixOS Xantusia 25.11.20261{g:03}, Linux Kernel 6.18.{g}, Built on 2026-11-{:02}\nsort-key nixos\nefi /demo/generation.efi\n",
+                "title {title} (Generation {g} NixOS Xantusia 25.11.20261{g:03} (Linux 6.18.{g}), built on 2026-11-{:02})\nversion {g}\nsort-key nixos\nefi /demo/generation.efi\n",
                 g - 20
             );
             fs::write(dir.join(format!("{name}.conf")), text).unwrap();
