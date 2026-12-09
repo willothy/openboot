@@ -99,24 +99,6 @@ impl Mask {
         })
     }
 
-    /// Like [`Mask::shadow`], but empty inside the rect, so it reads as a glow
-    /// around transparent content too.
-    pub fn glow(w: i32, h: i32, radius: i32, blur: i32) -> Self {
-        let mut m = Self::shadow(w, h, radius, blur);
-        let (hw, hh, r) = half(w, h, radius);
-        let (cx, cy) = (m.width as i64 * ONE / 2, m.height as i64 * ONE / 2);
-        for y in 0..m.height {
-            let py = y as i64 * ONE + ONE / 2 - cy;
-            for x in 0..m.width {
-                let px = x as i64 * ONE + ONE / 2 - cx;
-                let inside = edge_coverage(rounded_box_sdf(px, py, hw, hh, r)) as u32;
-                let i = (y * m.width + x) as usize;
-                m.data[i] = (m.data[i] as u32 * (255 - inside) / 255) as u8;
-            }
-        }
-        m
-    }
-
     pub fn circle(d: i32) -> Self {
         let r = d as i64 * ONE / 2;
         Self::from_fn(d, d, |x, y| edge_coverage(circle_sdf(x, y, r)))
@@ -140,14 +122,6 @@ mod tests {
         assert_eq!(m.data[20 * 40 + 20], 255);
         assert_eq!(m.data[0], 0);
         assert_eq!(m.data[20], 255);
-    }
-
-    #[test]
-    fn glow_is_hollow() {
-        let m = Mask::glow(40, 40, 8, 16);
-        let row = (16 + 20) as usize * m.width as usize;
-        assert_eq!(m.data[row + 16 + 20], 0);
-        assert!(m.data[row + 16 + 41] > 0);
     }
 
     #[test]

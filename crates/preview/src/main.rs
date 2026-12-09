@@ -188,7 +188,7 @@ fn main() {
     eprintln!("handoff fade finished {:.2}s after load", sim.now - start);
 
     let mut cfg = Config {
-        icon_backdrop: false,
+        icon_backdrop: true,
         ..Config::default()
     };
     cfg.theme.wallpaper = Some(Image::decode_png(&wallpaper_png(640, 360)).expect("wallpaper png"));
@@ -196,9 +196,9 @@ fn main() {
         e.image.get_or_insert_with(|| logo.clone());
     }
     let typo = Typography::new(REGULAR, SEMIBOLD).expect("fonts");
-    let mut bare = Sim { ui: Ui::new(w, h, typo, entries, tools.iter().map(|&t| t.into()).collect(), cfg, 0.0), now: 0.0, frames: 0, painted: 0 };
-    bare.ui.handle(Input::Right);
-    bare.run_until(1.5);
-    shot(&bare, "08-bare-wallpaper");
+    let mut tiles = Sim { ui: Ui::new(w, h, typo, entries, tools.iter().map(|&t| t.into()).collect(), cfg, 0.0), now: 0.0, frames: 0, painted: 0 };
+    tiles.ui.handle(Input::Right);
+    tiles.run_until(1.5);
+    shot(&tiles, "08-tiles-wallpaper");
     eprintln!("wrote PNGs to {}", out.display());
 }

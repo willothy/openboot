@@ -123,14 +123,14 @@ impl Default for Theme {
                     cy: 80,
                     radius: 900,
                     color: hex(0x3b4fd8),
-                    strength: 70,
+                    strength: 40,
                 },
                 Glow {
                     cx: 880,
                     cy: 980,
                     radius: 800,
                     color: hex(0x7a3bd8),
-                    strength: 50,
+                    strength: 28,
                 },
             ],
             accent: hex(0x8aa4ff),
@@ -154,20 +154,20 @@ pub struct Config {
     /// UI scale; `None` derives it from the vertical resolution.
     pub scale: Option<f32>,
     pub theme: Theme,
-    /// Put transparent icons on a tile; when false they are drawn bare.
+    /// Put icons on app-style tiles; by default they are drawn bare, rEFInd style.
     pub icon_backdrop: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
         Self {
-            brand: String::from("openboot"),
+            brand: String::new(),
             timeout: Some(5.0),
             default: 0,
             animations: true,
             scale: None,
             theme: Theme::default(),
-            icon_backdrop: true,
+            icon_backdrop: false,
         }
     }
 }
@@ -182,7 +182,6 @@ struct Metrics {
     ring_pad: i32,
     shadow_blur: i32,
     shadow_dy: i32,
-    glow_blur: i32,
     lift: f32,
     row_y: i32,
     mono_size: u16,
@@ -224,11 +223,10 @@ impl Metrics {
             tile,
             radius: px(36.0),
             gap: px(44.0),
-            ring_pad: px(11.0),
+            ring_pad: px(14.0),
             shadow_blur: px(30.0),
             shadow_dy: px(12.0),
-            glow_blur: px(36.0),
-            lift: 10.0 * s,
+            lift: 4.0 * s,
             row_y,
             mono_size: pt(58.0),
             title_size: pt(30.0),
@@ -262,6 +260,7 @@ impl Metrics {
 /// Entry artwork, pre-scaled to the tile once at start-up.
 enum Art {
     Monogram,
+    BareMonogram,
     Full(Image),
     Logo(Image),
     Bare(Image),
@@ -270,13 +269,17 @@ enum Art {
 impl Art {
     fn prepare(img: Option<&Image>, m: &Metrics, backdrop: bool) -> Self {
         match img {
-            None => Art::Monogram,
+            None if backdrop => Art::Monogram,
+            None => Art::BareMonogram,
             Some(img) if img.is_opaque() => Art::Full(img.cover(m.tile, m.tile)),
             Some(img) if backdrop => {
                 let inner = m.tile * 62 / 100;
                 Art::Logo(img.contain(inner, inner))
             }
-            Some(img) => Art::Bare(img.contain(m.tile, m.tile)),
+            Some(img) => {
+                let inner = m.tile * 86 / 100;
+                Art::Bare(img.contain(inner, inner))
+            }
         }
     }
 }
@@ -286,9 +289,10 @@ struct Masks {
     tile_edge: Mask,
     tile_shadow: Mask,
     ring: Mask,
-    ring_glow: Mask,
+    plate: Mask,
     tool_disc: Mask,
     tool_ring: Mask,
+    tool_plate: Mask,
     tool_glyphs: Vec<Mask>,
     bar: Mask,
     progress: Mask,
@@ -304,9 +308,10 @@ impl Masks {
             tile_edge: Mask::rounded_ring(m.tile, m.tile, m.radius, (1.0 * m.s).max(1.0)),
             tile_shadow: Mask::shadow(m.tile, m.tile, m.radius, m.shadow_blur),
             ring: Mask::rounded_ring(ring_size, ring_size, m.radius + m.ring_pad, stroke),
-            ring_glow: Mask::glow(ring_size, ring_size, m.radius + m.ring_pad, m.glow_blur),
+            plate: Mask::rounded_rect(ring_size, ring_size, m.radius + m.ring_pad),
             tool_disc: Mask::circle(m.tool_d),
             tool_ring: Mask::rounded_ring(tool_ring, tool_ring, tool_ring / 2, stroke),
+            tool_plate: Mask::circle(tool_ring),
             tool_glyphs: tools
                 .iter()
                 .map(|t| icons::render(t.tool.glyph(), m.tool_icon, (2.2 * m.s).max(1.5)))
@@ -359,11 +364,12 @@ enum BarKind {
 }
 
 enum Kind {
-    RingGlow { x: i32, y: i32, alpha: u32 },
+    Plate { x: i32, y: i32, alpha: u32 },
     Tile { i: usize, x: i32, y: i32, alpha: u32, dim: u32 },
     Ring { x: i32, y: i32, alpha: u32 },
-    Tool { i: usize, x: i32, y: i32, alpha: u32, focus: u32 },
+    Tool { i: usize, x: i32, y: i32, alpha: u32, focus: u32, disc: bool },
     ToolRing { x: i32, y: i32, alpha: u32 },
+    ToolPlate { x: i32, y: i32, alpha: u32 },
     Text { weight: Weight, size: u16, x: i32, baseline: i32, text: String, color: u32, alpha: u32 },
     Bar { kind: BarKind, x: i32, y: i32, fill: i32, alpha: u32 },
 }
@@ -811,12 +817,13 @@ impl Ui {
         let ring_x = (left + self.ring_x.value) as i32 - m.ring_pad;
         let ring_y = lifted(1.0) - m.ring_pad;
         let rs = m.tile + 2 * m.ring_pad;
-        if !self.entries.is_empty() {
-            let a = mul8(alpha_f(ring_alpha), 110);
+        let tiles = self.cfg.icon_backdrop;
+        if !self.entries.is_empty() && !tiles && ring_alpha > 0.0 {
+            let a = alpha_f(ring_alpha);
             nodes.push(Node {
-                bbox: Rect::new(ring_x - m.glow_blur, ring_y - m.glow_blur, rs + 2 * m.glow_blur, rs + 2 * m.glow_blur),
+                bbox: Rect::new(ring_x, ring_y, rs, rs),
                 key: Key::new().add(1).add(ring_x).add(ring_y).add(a).0,
-                kind: Kind::RingGlow { x: ring_x, y: ring_y, alpha: a },
+                kind: Kind::Plate { x: ring_x, y: ring_y, alpha: a },
             });
         }
 
@@ -838,7 +845,8 @@ impl Ui {
                 continue;
             }
             let alpha = alpha_f(alpha);
-            let dim = alpha_f((1.0 - f) * 0.42 * lerp(0.6, 1.0, active));
+            let dim_max = if tiles { 0.42 } else { 0.55 };
+            let dim = alpha_f((1.0 - f) * dim_max * lerp(0.6, 1.0, active));
             let bbox = Rect::new(x, y, m.tile, m.tile).union(&Rect::new(
                 x - m.shadow_blur,
                 y - m.shadow_blur + m.shadow_dy,
@@ -852,7 +860,7 @@ impl Ui {
             });
         }
 
-        if !self.entries.is_empty() && ring_alpha > 0.0 {
+        if !self.entries.is_empty() && tiles && ring_alpha > 0.0 {
             let a = alpha_f(ring_alpha);
             nodes.push(Node {
                 bbox: Rect::new(ring_x, ring_y, rs, rs),
@@ -952,7 +960,7 @@ impl Ui {
             nodes.push(Node {
                 bbox,
                 key: Key::new().add(20).add(i as i64).add(focus).add(alpha).0,
-                kind: Kind::Tool { i, x, y: m.tool_y, alpha, focus },
+                kind: Kind::Tool { i, x, y: m.tool_y, alpha, focus, disc: tiles },
             });
         }
         if !self.tools.is_empty() {
@@ -960,30 +968,31 @@ impl Ui {
             nodes.push(Node {
                 bbox: Rect::new(tool_ring_x, tool_ring_y, tr, tr),
                 key: Key::new().add(21).add(tool_ring_x).add(a).0,
-                kind: Kind::ToolRing { x: tool_ring_x, y: tool_ring_y, alpha: a },
+                kind: if tiles {
+                    Kind::ToolRing { x: tool_ring_x, y: tool_ring_y, alpha: a }
+                } else {
+                    Kind::ToolPlate { x: tool_ring_x, y: tool_ring_y, alpha: a }
+                },
             });
         }
 
         let brand = self.cfg.brand.clone();
         self.push_text(&mut nodes, 30, Weight::SemiBold, m.brand_size, m.margin, m.header_y, &brand, self.cfg.theme.text, chrome * 0.85);
-        let mut right = self.w - m.margin;
         if !self.clock.is_empty() {
             let clock = self.clock.clone();
             let w = self.typo.measure(Weight::Regular, m.brand_size, &clock).width;
-            right -= w;
-            self.push_text(&mut nodes, 31, Weight::Regular, m.brand_size, right, m.header_y, &clock, self.cfg.theme.text_dim, chrome);
-            right -= m.px(28.0);
+            self.push_text(&mut nodes, 31, Weight::Regular, m.brand_size, (self.w - w) / 2, m.header_y, &clock, self.cfg.theme.text_dim, chrome);
         }
         if !self.status.is_empty() {
-            let status = format!("• {}", self.status);
-            let w = self.typo.measure(Weight::SemiBold, m.brand_size, &status).width;
-            self.push_text(&mut nodes, 33, Weight::SemiBold, m.brand_size, right - w, m.header_y, &status, self.cfg.theme.accent, chrome);
+            let status = self.status.clone();
+            let w = self.typo.measure(Weight::Regular, m.hint_size, &status).width;
+            self.push_text(&mut nodes, 33, Weight::Regular, m.hint_size, self.w - m.margin - w, m.header_y, &status, self.cfg.theme.accent, chrome * 0.8);
         }
         let hint = match self.row {
             Row::Entries => "←  →  Choose        Enter  Boot        ↓  System",
             Row::Tools => "←  →  Choose        Enter  Select        ↑  Back",
         };
-        self.push_centered(&mut nodes, 32, Weight::Regular, m.hint_size, m.hint_y, hint, self.cfg.theme.text_dim, chrome * 0.7, text_w);
+        self.push_centered(&mut nodes, 32, Weight::Regular, m.hint_size, m.hint_y, hint, self.cfg.theme.text_dim, chrome * 0.5, text_w);
 
         nodes
     }
@@ -1039,7 +1048,7 @@ impl Ui {
         self.dirty.retain(|r| !r.is_empty());
 
         let Ui { frame, bg, typo, masks, entries, tools, art, tool_art, cfg, m, dirty, .. } = self;
-        let mut p = Painter { frame, typo, masks, entries, tools, art, tool_art, theme: &cfg.theme, m };
+        let mut p = Painter { frame, typo, masks, entries, tools, art, tool_art, theme: &cfg.theme, m, tiles: cfg.icon_backdrop };
         for r in dirty.iter() {
             p.frame.set_clip(*r);
             if fade == 0 {
@@ -1074,6 +1083,7 @@ struct Painter<'a> {
     tool_art: &'a [Option<Image>],
     theme: &'a Theme,
     m: &'a Metrics,
+    tiles: bool,
 }
 
 impl Painter<'_> {
@@ -1081,14 +1091,29 @@ impl Painter<'_> {
         let m = self.m;
         let mk = self.masks;
         match *kind {
-            Kind::RingGlow { x, y, alpha } => {
-                self.frame.draw_mask(&mk.ring_glow, x - m.glow_blur, y - m.glow_blur, self.theme.accent, alpha);
+            Kind::Plate { x, y, alpha } => {
+                self.frame.draw_mask(&mk.plate, x, y, self.theme.text, mul8(alpha, 26));
             }
             Kind::Tile { i, x, y, alpha, dim } => {
-                if let Art::Bare(img) = &self.art[i] {
-                    let (ix, iy) = (x + (m.tile - img.width) / 2, y + (m.tile - img.height) / 2);
-                    self.frame.draw_image(img, ix, iy, mul8(alpha, 255 - dim), None);
-                    return;
+                match &self.art[i] {
+                    Art::Bare(img) => {
+                        let (ix, iy) = (x + (m.tile - img.width) / 2, y + (m.tile - img.height) / 2);
+                        self.frame.draw_image(img, ix, iy, mul8(alpha, 255 - dim), None);
+                        return;
+                    }
+                    Art::Full(img) if !self.tiles => {
+                        self.frame.draw_image(img, x, y, mul8(alpha, 255 - dim), Some(&mk.tile));
+                        return;
+                    }
+                    Art::BareMonogram => {
+                        let icon = &self.entries[i].icon;
+                        let b = self.typo.measure(Weight::Regular, m.mono_size, &icon.monogram);
+                        let tx = x + (m.tile - b.width) / 2;
+                        let baseline = y + m.tile / 2 - (b.top + b.bottom) / 2;
+                        self.typo.draw(self.frame, Weight::Regular, m.mono_size, tx, baseline, &icon.monogram, self.theme.text, mul8(alpha, 255 - dim));
+                        return;
+                    }
+                    _ => {}
                 }
                 self.frame.draw_mask(&mk.tile_shadow, x - m.shadow_blur, y - m.shadow_blur + m.shadow_dy, 0, mul8(alpha, 150));
                 match &self.art[i] {
@@ -1106,7 +1131,7 @@ impl Painter<'_> {
                         let (ix, iy) = (x + (m.tile - img.width) / 2, y + (m.tile - img.height) / 2);
                         self.frame.draw_image(img, ix, iy, alpha, None);
                     }
-                    Art::Bare(_) => unreachable!(),
+                    Art::Bare(_) | Art::BareMonogram => unreachable!(),
                 }
                 self.frame.draw_mask(&mk.tile_edge, x, y, 0xFFFFFF, mul8(alpha, 46));
                 if dim > 0 {
@@ -1116,9 +1141,11 @@ impl Painter<'_> {
             Kind::Ring { x, y, alpha } => {
                 self.frame.draw_mask(&mk.ring, x, y, self.theme.accent, alpha);
             }
-            Kind::Tool { i, x, y, alpha, focus } => {
-                let bg = crate::color::lerp(0xFFFFFF, self.theme.accent, focus);
-                self.frame.draw_mask(&mk.tool_disc, x, y, bg, mul8(alpha, 22 + mul8(focus, 200)));
+            Kind::Tool { i, x, y, alpha, focus, disc } => {
+                if disc {
+                    let bg = crate::color::lerp(0xFFFFFF, self.theme.accent, focus);
+                    self.frame.draw_mask(&mk.tool_disc, x, y, bg, mul8(alpha, 22 + mul8(focus, 200)));
+                }
                 if let Some(img) = &self.tool_art[i] {
                     let (ix, iy) = (x + (m.tool_d - img.width) / 2, y + (m.tool_d - img.height) / 2);
                     self.frame.draw_image(img, ix, iy, alpha, None);
@@ -1126,8 +1153,12 @@ impl Painter<'_> {
                     let g = &mk.tool_glyphs[i];
                     let gx = x + (m.tool_d - g.width) / 2;
                     let gy = y + (m.tool_d - g.height) / 2;
-                    let fg = crate::color::lerp(self.theme.text, 0x0b0d16, focus);
-                    self.frame.draw_mask(g, gx, gy, fg, mul8(alpha, 200 + mul8(focus, 55)));
+                    if disc {
+                        let fg = crate::color::lerp(self.theme.text, 0x0b0d16, focus);
+                        self.frame.draw_mask(g, gx, gy, fg, mul8(alpha, 200 + mul8(focus, 55)));
+                    } else {
+                        self.frame.draw_mask(g, gx, gy, self.theme.text, mul8(alpha, 120 + mul8(focus, 135)));
+                    }
                 }
                 if focus > 0 {
                     let label = self.tools[i].label();
@@ -1139,6 +1170,9 @@ impl Painter<'_> {
             }
             Kind::ToolRing { x, y, alpha } => {
                 self.frame.draw_mask(&mk.tool_ring, x, y, self.theme.accent, alpha);
+            }
+            Kind::ToolPlate { x, y, alpha } => {
+                self.frame.draw_mask(&mk.tool_plate, x, y, self.theme.text, mul8(alpha, 26));
             }
             Kind::Text { weight, size, x, baseline, ref text, color, alpha } => {
                 self.typo.draw(self.frame, weight, size, x, baseline, text, color, alpha);
