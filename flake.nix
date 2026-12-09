@@ -7,9 +7,15 @@
       url = "github:oxalica/rust-overlay";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    # Only for the lanzaboote VM test.
+    lanzaboote = {
+      url = "github:nix-community/lanzaboote";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.rust-overlay.follows = "rust-overlay";
+    };
   };
 
-  outputs = { self, nixpkgs, rust-overlay, ... }:
+  outputs = { self, nixpkgs, rust-overlay, lanzaboote, ... }:
     let
       systems = [ "x86_64-linux" "aarch64-linux" ];
       forAll = f: nixpkgs.lib.genAttrs systems (system:
@@ -27,6 +33,7 @@
         inherit (self.packages.${pkgs.stdenv.hostPlatform.system}) openboot openboot-install;
       } // nixpkgs.lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") {
         vm = import ./nix/test.nix { inherit self pkgs; };
+        vm-lanzaboote = import ./nix/lanzaboote-test.nix { inherit self pkgs lanzaboote; };
       });
 
       devShells = forAll (pkgs: {
