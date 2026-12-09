@@ -1,0 +1,11 @@
+[package]
+name = "openboot-splash"
+description = "Renders a Plymouth theme that carries on from openboot's loading screen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+openboot-config.workspace = true
+openboot-gfx.workspace = true
+png = "0.18.1"

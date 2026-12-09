@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["crates/config", "crates/gfx", "crates/install", "crates/openboot", "crates/preview", "xtask"]
-default-members = ["crates/config", "crates/gfx", "crates/install", "crates/preview", "xtask"]
+members = ["crates/config", "crates/gfx", "crates/install", "crates/openboot", "crates/preview", "crates/splash", "xtask"]
+default-members = ["crates/config", "crates/gfx", "crates/install", "crates/preview", "crates/splash", "xtask"]
 
 [workspace.package]
 version = "0.1.0"

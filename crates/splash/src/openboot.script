@@ -1,0 +1,148 @@
+# Carries on from openboot's loading screen: background.png is the frame
+# openboot leaves up when it starts the OS, drawn by the same renderer, and
+# bar.png its progress bar when full. The bar picks up where openboot left it.
+
+frame.width = @WIDTH@;
+frame.height = @HEIGHT@;
+bar.x = @BAR_X@;
+bar.y = @BAR_Y@;
+bar.start = @START@;
+text.red = @TEXT_R@;
+text.green = @TEXT_G@;
+text.blue = @TEXT_B@;
+
+Window.SetBackgroundTopColor(0, 0, 0);
+Window.SetBackgroundBottomColor(0, 0, 0);
+
+booting = Plymouth.GetMode() == "boot" || Plymouth.GetMode() == "resume";
+
+fun layout()
+{
+    global.sx = Window.GetWidth() / frame.width;
+    global.sy = Window.GetHeight() / frame.height;
+    if (!booting)
+        return;
+    image = Image("background.png");
+    if (sx != 1 || sy != 1)
+        image = image.Scale(Window.GetWidth(), Window.GetHeight());
+    if (!global.background)
+        global.background = Sprite();
+    background.SetImage(image);
+    background.SetPosition(Window.GetX(), Window.GetY(), -100);
+
+    full = Image("bar.png");
+    if (sx != 1 || sy != 1)
+        full = full.Scale(full.GetWidth() * sx, full.GetHeight() * sy);
+    global.bar.full = full;
+    if (!global.bar.sprite)
+        global.bar.sprite = Sprite();
+    bar.sprite.SetPosition(Window.GetX() + bar.x * sx, Window.GetY() + bar.y * sy, 1);
+    global.bar.drawn = -1;
+    draw_bar();
+}
+
+fun draw_bar()
+{
+    width = Math.Int(bar.shown * bar.full.GetWidth());
+    if (width == bar.drawn)
+        return;
+    global.bar.drawn = width;
+    if (width > 0)
+        bar.sprite.SetImage(bar.full.Crop(0, 0, width, bar.full.GetHeight()));
+}
+
+bar.shown = bar.start;
+bar.target = bar.start;
+layout();
+
+fun progress_callback(duration, progress)
+{
+    target = bar.start + (1 - bar.start) * progress;
+    if (target > bar.target)
+        global.bar.target = Math.Min(target, 1);
+}
+
+fun refresh_callback()
+{
+    if (!booting || bar.shown >= bar.target)
+        return;
+    step = Math.Max((bar.target - bar.shown) * 0.08, 0.0005);
+    global.bar.shown = Math.Min(bar.shown + step, bar.target);
+    draw_bar();
+}
+
+fun quit_callback()
+{
+    if (!booting)
+        return;
+    global.bar.shown = 1;
+    draw_bar();
+}
+
+fun hotplug_callback()
+{
+    layout();
+}
+
+Plymouth.SetBootProgressFunction(progress_callback);
+Plymouth.SetRefreshFunction(refresh_callback);
+Plymouth.SetQuitFunction(quit_callback);
+Plymouth.SetDisplayHotplugFunction(hotplug_callback);
+
+# Prompts sit under the bar, in the menu's text colour.
+
+fun prompt_y()
+{
+    return Window.GetY() + (bar.y + 48) * sy;
+}
+
+fun show_text(sprite, string, y, opacity)
+{
+    image = Image.Text(string, text.red, text.green, text.blue, opacity);
+    sprite.SetImage(image);
+    sprite.SetPosition(Window.GetX() + (Window.GetWidth() - image.GetWidth()) / 2, y, 10);
+    sprite.SetOpacity(1);
+}
+
+prompt.label = Sprite();
+prompt.bullets = Sprite();
+message = Sprite();
+
+fun password_callback(label, bullets)
+{
+    if (label == "")
+        label = "Password";
+    show_text(prompt.label, label, prompt_y(), 0.85);
+    dots = "";
+    for (i = 0; i < bullets; i++)
+        dots += "•";
+    show_text(prompt.bullets, dots + " ", prompt_y() + 32 * sy, 1);
+}
+
+fun question_callback(label, entry)
+{
+    show_text(prompt.label, label, prompt_y(), 0.85);
+    show_text(prompt.bullets, entry + " ", prompt_y() + 32 * sy, 1);
+}
+
+fun normal_callback()
+{
+    prompt.label.SetOpacity(0);
+    prompt.bullets.SetOpacity(0);
+}
+
+fun message_callback(string)
+{
+    show_text(message, string, Window.GetY() + Window.GetHeight() - 64 * sy, 0.6);
+}
+
+fun hide_message_callback(string)
+{
+    message.SetOpacity(0);
+}
+
+Plymouth.SetDisplayPasswordFunction(password_callback);
+Plymouth.SetDisplayQuestionFunction(question_callback);
+Plymouth.SetDisplayNormalFunction(normal_callback);
+Plymouth.SetDisplayMessageFunction(message_callback);
+Plymouth.SetHideMessageFunction(hide_message_callback);

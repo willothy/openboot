@@ -736,6 +736,17 @@ impl Ui {
         self.notice = Some((msg, self.now));
     }
 
+    /// Where the loading screen draws its progress bar.
+    pub fn progress_bar(&self) -> Rect {
+        let m = &self.m;
+        Rect::new(
+            (self.w - m.progress_w) / 2,
+            m.subtitle_y - m.progress_h,
+            m.progress_w,
+            m.progress_h,
+        )
+    }
+
     pub fn is_booting(&self) -> bool {
         matches!(self.phase, Phase::Booting(_))
     }
@@ -1373,11 +1384,11 @@ impl Ui {
                 text_w,
             );
             let bar_a = alpha_f(ease_out_cubic(progress(now, b.start + 0.18, 0.3)));
-            let bx = (self.w - m.progress_w) / 2;
-            let by = m.subtitle_y - m.progress_h;
-            let fill = (self.progress_shown.value * m.progress_w as f32) as i32;
+            let bar = self.progress_bar();
+            let (bx, by) = (bar.x, bar.y);
+            let fill = (self.progress_shown.value * bar.w as f32) as i32;
             nodes.push(Node {
-                bbox: Rect::new(bx, by, m.progress_w, m.progress_h),
+                bbox: bar,
                 key: Key::new().add(11).add(fill).add(bar_a).0,
                 kind: Kind::Progress {
                     x: bx,
