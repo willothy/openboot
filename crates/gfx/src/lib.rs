@@ -14,6 +14,7 @@ pub mod canvas;
 pub mod color;
 pub mod geom;
 pub mod mask;
+pub mod text;
 
 pub use canvas::Canvas;
 pub use geom::Rect;
