@@ -138,6 +138,7 @@ fn main() {
     let t0 = Instant::now();
     let mut ui = Ui::new(w, h, typo, entries.clone(), tools.iter().map(|&t| t.into()).collect(), Config::default(), 0.0);
     ui.set_clock("Tue 8 Dec  23:41".into());
+    ui.set_status("Secure Boot".into());
     eprintln!("init {w}x{h}: {:?}", t0.elapsed());
     let mut sim = Sim { ui, now: 0.0, frames: 0, painted: 0 };
 

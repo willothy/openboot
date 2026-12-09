@@ -432,6 +432,7 @@ pub struct Ui {
     countdown_cancelled: Option<f32>,
     notice: Option<(String, f32)>,
     clock: String,
+    status: String,
 
     prev: Vec<(Rect, u64)>,
     prev_fade: u32,
@@ -506,6 +507,7 @@ impl Ui {
             countdown_cancelled: None,
             notice: None,
             clock: String::new(),
+            status: String::new(),
             prev: Vec::new(),
             prev_fade: u32::MAX,
             dirty: Vec::new(),
@@ -539,6 +541,11 @@ impl Ui {
 
     pub fn set_clock(&mut self, s: String) {
         self.clock = s;
+    }
+
+    /// Short status shown in the header beside the clock, e.g. "Secure Boot".
+    pub fn set_status(&mut self, s: String) {
+        self.status = s;
     }
 
     pub fn notify(&mut self, msg: String) {
@@ -959,10 +966,18 @@ impl Ui {
 
         let brand = self.cfg.brand.clone();
         self.push_text(&mut nodes, 30, Weight::SemiBold, m.brand_size, m.margin, m.header_y, &brand, self.cfg.theme.text, chrome * 0.85);
+        let mut right = self.w - m.margin;
         if !self.clock.is_empty() {
             let clock = self.clock.clone();
             let w = self.typo.measure(Weight::Regular, m.brand_size, &clock).width;
-            self.push_text(&mut nodes, 31, Weight::Regular, m.brand_size, self.w - m.margin - w, m.header_y, &clock, self.cfg.theme.text_dim, chrome);
+            right -= w;
+            self.push_text(&mut nodes, 31, Weight::Regular, m.brand_size, right, m.header_y, &clock, self.cfg.theme.text_dim, chrome);
+            right -= m.px(28.0);
+        }
+        if !self.status.is_empty() {
+            let status = format!("• {}", self.status);
+            let w = self.typo.measure(Weight::SemiBold, m.brand_size, &status).width;
+            self.push_text(&mut nodes, 33, Weight::SemiBold, m.brand_size, right - w, m.header_y, &status, self.cfg.theme.accent, chrome);
         }
         let hint = match self.row {
             Row::Entries => "←  →  Choose        Enter  Boot        ↓  System",
