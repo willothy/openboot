@@ -2,7 +2,8 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use uefi::boot::{self, LoadImageSource};
+use uefi::boot;
+use uefi::Status;
 use uefi::proto::device_path::build::{self, DevicePathBuilder};
 use uefi::proto::device_path::DevicePath;
 use uefi::proto::loaded_image::LoadedImage;
@@ -43,14 +44,7 @@ pub fn load(device: Handle, path: &str, options: Option<&str>, mut progress: imp
         .ok_or_else(|| format!("can't read {path}"))?;
     let mut dp = Vec::new();
     device_path(device, path, &mut dp)?;
-    let image = boot::load_image(
-        boot::image_handle(),
-        LoadImageSource::FromBuffer {
-            buffer: &data,
-            file_path: Some(as_device_path(&dp)?),
-        },
-    )
-    .map_err(|e| format!("{:?}", e.status()))?;
+    let image = crate::secureboot::load_image(&data, as_device_path(&dp)?).map_err(|e| describe(e.status()))?;
     drop(data);
 
     let options = match options.filter(|o| !o.is_empty()) {
@@ -72,9 +66,17 @@ pub fn load(device: Handle, path: &str, options: Option<&str>, mut progress: imp
     })
 }
 
+fn describe(s: Status) -> String {
+    if crate::secureboot::is_rejection(s) {
+        String::from("rejected by Secure Boot (not signed by a trusted key)")
+    } else {
+        format!("{s:?}")
+    }
+}
+
 /// Starts the image. Returns only if it exits back to us.
 pub fn start(loaded: Loaded) -> Result<(), String> {
-    let r = boot::start_image(loaded.image).map_err(|e| format!("{:?}", e.status()));
+    let r = boot::start_image(loaded.image).map_err(|e| describe(e.status()));
     drop(loaded._options);
     r
 }

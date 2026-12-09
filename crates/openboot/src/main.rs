@@ -14,6 +14,7 @@ mod launch;
 mod logger;
 mod sbat;
 mod scan;
+mod secureboot;
 mod system;
 
 use alloc::format;
@@ -50,6 +51,8 @@ fn main() -> Status {
     };
     log::info!("loaded from {}", origin.path);
 
+    let sb = secureboot::state();
+    log::info!("secure boot: {}{}{}", if sb.enabled { "enabled" } else { "disabled" }, if sb.setup_mode { ", setup mode" } else { "" }, if sb.shim { ", started by shim" } else { "" });
     let (cfg, cfg_error) = load_config(&origin);
     if cfg.scan.drivers {
         drivers::load(&origin);

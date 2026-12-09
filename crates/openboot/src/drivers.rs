@@ -4,7 +4,7 @@
 use alloc::format;
 use alloc::vec::Vec;
 
-use uefi::boot::{self, LoadImageSource, SearchType};
+use uefi::boot::{self, SearchType};
 
 use crate::fs::{join, Volume};
 use crate::launch::device_path;
@@ -25,13 +25,7 @@ pub fn load(origin: &Origin) {
                 continue;
             }
             let Ok(dp) = <&uefi::proto::device_path::DevicePath>::try_from(dp.as_slice()) else { continue };
-            let image = boot::load_image(
-                boot::image_handle(),
-                LoadImageSource::FromBuffer {
-                    buffer: &data,
-                    file_path: Some(dp),
-                },
-            );
+            let image = crate::secureboot::load_image(&data, dp);
             match image.and_then(boot::start_image) {
                 Ok(()) => {
                     log::info!("driver {path} started");
