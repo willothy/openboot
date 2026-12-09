@@ -304,7 +304,7 @@ impl Masks {
             tile_edge: Mask::rounded_ring(m.tile, m.tile, m.radius, (1.0 * m.s).max(1.0)),
             tile_shadow: Mask::shadow(m.tile, m.tile, m.radius, m.shadow_blur),
             ring: Mask::rounded_ring(ring_size, ring_size, m.radius + m.ring_pad, stroke),
-            ring_glow: Mask::shadow(ring_size, ring_size, m.radius + m.ring_pad, m.glow_blur),
+            ring_glow: Mask::glow(ring_size, ring_size, m.radius + m.ring_pad, m.glow_blur),
             tool_disc: Mask::circle(m.tool_d),
             tool_ring: Mask::rounded_ring(tool_ring, tool_ring, tool_ring / 2, stroke),
             tool_glyphs: tools
