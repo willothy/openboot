@@ -590,25 +590,23 @@ impl Ui {
             s.step(dt);
         }
 
-        if let Phase::Intro { start } = self.phase {
-            if now - start >= INTRO {
-                self.phase = Phase::Menu;
-            }
+        if let Phase::Intro { start } = self.phase
+            && now - start >= INTRO
+        {
+            self.phase = Phase::Menu;
         }
         if let Phase::Booting(b) = self.phase {
             self.progress_shown.set(b.progress);
         }
-        if let Some((n, _)) = &self.notice {
-            let _ = n;
-            if now - self.notice.as_ref().unwrap().1 > NOTICE {
-                self.notice = None;
-            }
+        if self.notice.as_ref().is_some_and(|(_, at)| now - at > NOTICE) {
+            self.notice = None;
         }
-        if let Some((start, dur)) = self.countdown {
-            if now - start >= dur && !self.is_booting() {
-                self.countdown = None;
-                return Some(Action::Boot(self.sel));
-            }
+        if let Some((start, dur)) = self.countdown
+            && now - start >= dur
+            && !self.is_booting()
+        {
+            self.countdown = None;
+            return Some(Action::Boot(self.sel));
         }
         None
     }

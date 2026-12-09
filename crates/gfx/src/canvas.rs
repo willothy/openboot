@@ -132,6 +132,7 @@ impl Canvas {
 
     /// Blends an 8-bit coverage bitmap of size `cw`×`ch` at (`x`, `y`).
     /// `row_color` gives the color for each source row, so gradients cost nothing extra.
+    #[allow(clippy::too_many_arguments)]
     pub fn draw_coverage(
         &mut self,
         cov: &[u8],
