@@ -30,7 +30,9 @@ const fn unpack(p: u32) -> [u8; 4] {
 impl Image {
     pub fn from_rgba(width: u32, height: u32, rgba: &[u8]) -> Self {
         let pixels = rgba
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|c| {
                 let a = c[3] as u32;
                 let pm = |v: u8| crate::color::mul8(v as u32, a) as u8;

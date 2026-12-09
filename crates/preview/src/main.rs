@@ -128,7 +128,7 @@ fn main() {
         entry("fedora", "Fedora Linux 43", "shimx64.efi · Fedora"),
         entry("shell", "UEFI Shell", "\\EFI\\tools\\shellx64.efi"),
     ];
-    let tools = vec![Tool::Firmware, Tool::Restart, Tool::Shutdown];
+    let tools = [Tool::Firmware, Tool::Restart, Tool::Shutdown];
     let logo = Image::decode_png(&logo_png()).expect("logo png");
     let art = Image::decode_png(&art_png()).expect("art png");
     let mut entries = entries;
@@ -187,8 +187,10 @@ fn main() {
     }
     eprintln!("handoff fade finished {:.2}s after load", sim.now - start);
 
-    let mut cfg = Config::default();
-    cfg.icon_backdrop = false;
+    let mut cfg = Config {
+        icon_backdrop: false,
+        ..Config::default()
+    };
     cfg.theme.wallpaper = Some(Image::decode_png(&wallpaper_png(640, 360)).expect("wallpaper png"));
     for e in &mut entries {
         e.image.get_or_insert_with(|| logo.clone());
