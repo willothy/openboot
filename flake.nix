@@ -1,14 +1,34 @@
 {
   description = "openboot: a modern graphical UEFI boot manager";
 
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    rust-overlay = {
+      url = "github:oxalica/rust-overlay";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+  };
 
-  outputs = { nixpkgs, ... }:
+  outputs = { self, nixpkgs, rust-overlay, ... }:
     let
       systems = [ "x86_64-linux" "aarch64-linux" ];
-      forAll = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
+      forAll = f: nixpkgs.lib.genAttrs systems (system:
+        f (import nixpkgs { inherit system; overlays = [ rust-overlay.overlays.default ]; }));
     in
     {
+      packages = forAll (pkgs:
+        let p = import ./nix/packages.nix { inherit (pkgs) lib rust-bin; inherit pkgs; };
+        in p // { default = p.openboot; });
+
+      nixosModules.default = import ./nix/module.nix { inherit self; };
+      nixosModules.openboot = self.nixosModules.default;
+
+      checks = forAll (pkgs: {
+        inherit (self.packages.${pkgs.stdenv.hostPlatform.system}) openboot openboot-install;
+      } // nixpkgs.lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") {
+        vm = import ./nix/test.nix { inherit self pkgs; };
+      });
+
       devShells = forAll (pkgs: {
         default = pkgs.mkShell {
           packages = with pkgs; [
