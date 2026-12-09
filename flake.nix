@@ -34,6 +34,7 @@
       } // nixpkgs.lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") {
         vm = import ./nix/test.nix { inherit self pkgs; };
         vm-lanzaboote = import ./nix/lanzaboote-test.nix { inherit self pkgs lanzaboote; };
+        vm-boot-counting = import ./nix/boot-counting-test.nix { inherit self pkgs lanzaboote; };
       });
 
       devShells = forAll (pkgs: {
