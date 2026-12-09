@@ -22,8 +22,19 @@ fn entry(id: &str, title: &str, subtitle: &str) -> Entry {
         subtitle: subtitle.into(),
         icon: catalog::icon(id, title),
         versions: Vec::new(),
-        image: None,
+        image: builtin_icon(id),
     }
+}
+
+/// The icon openboot embeds for `id`, as a real install would show it.
+fn builtin_icon(id: &str) -> Option<Image> {
+    let name = match id {
+        "windows" => "win",
+        other => other,
+    };
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../assets/icons/os_{name}.png"));
+    Image::decode_png(&std::fs::read(path).ok()?).ok()
 }
 
 fn encode_png(w: u32, h: u32, rgba: &[u8]) -> Vec<u8> {
@@ -141,8 +152,8 @@ fn main() {
         ),
         entry(
             "nixos",
-            "NixOS 25.11 (Xantusia)",
-            "Linux 6.18.4 · Unified kernel image",
+            "NixOS",
+            "Generation 42 NixOS 26.05 (Linux 6.18.67), built on 2026-12-08",
         ),
         entry("fedora", "Fedora Linux 43", "shimx64.efi · Fedora"),
         entry("shell", "UEFI Shell", "\\EFI\\tools\\shellx64.efi"),
@@ -151,23 +162,20 @@ fn main() {
     let logo = Image::decode_png(&logo_png()).expect("logo png");
     let art = Image::decode_png(&art_png()).expect("art png");
     let mut entries = entries;
-    entries[2].image = Some(logo.clone());
     entries[2].versions = (30..=42)
         .rev()
         .flat_map(|g| {
-            let day = 10 + g - 30;
-            let base = format!("Generation {g}, 2026-11-{day:02} 14:{:02}", g + 3);
+            let day = g - 12;
+            let kernel = if g > 38 { "6.18.67" } else { "6.18.4" };
+            let details = format!("Linux {kernel} · 2026-12-{day:02}");
+            let base = format!("Generation {g}\t{details}");
             if g == 41 {
-                vec![
-                    base.clone(),
-                    format!("Generation {g}-gaming, 2026-11-{day:02} 14:{:02}", g + 3),
-                ]
+                vec![base, format!("Generation {g} (gaming)\t{details}")]
             } else {
                 vec![base]
             }
         })
         .collect();
-    entries[3].image = Some(art.clone());
     let typo = Typography::new(REGULAR, SEMIBOLD).expect("fonts");
     let t0 = Instant::now();
     let mut ui = Ui::new(
@@ -255,6 +263,7 @@ fn main() {
         ..Config::default()
     };
     cfg.theme.wallpaper = Some(Image::decode_png(&wallpaper_png(640, 360)).expect("wallpaper png"));
+    entries[3].image = Some(art.clone());
     for e in &mut entries {
         e.image.get_or_insert_with(|| logo.clone());
     }
