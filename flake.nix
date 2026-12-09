@@ -35,6 +35,7 @@
         vm = import ./nix/test.nix { inherit self pkgs; };
         vm-lanzaboote = import ./nix/lanzaboote-test.nix { inherit self pkgs lanzaboote; };
         vm-boot-counting = import ./nix/boot-counting-test.nix { inherit self pkgs lanzaboote; };
+        vm-splash = import ./nix/splash-test.nix { inherit self pkgs; };
       });
 
       devShells = forAll (pkgs: {
