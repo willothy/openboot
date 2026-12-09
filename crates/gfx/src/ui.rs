@@ -162,6 +162,9 @@ pub struct Config {
     /// Seconds before the default entry boots; `None` waits forever.
     pub timeout: Option<f32>,
     pub default: usize,
+    /// Which of the default entry's versions its tile boots, e.g. an older
+    /// generation chosen with `bootctl set-oneshot`.
+    pub default_version: usize,
     pub animations: bool,
     /// UI scale; `None` derives it from the vertical resolution.
     pub scale: Option<f32>,
@@ -176,6 +179,7 @@ impl Default for Config {
             brand: String::new(),
             timeout: Some(5.0),
             default: 0,
+            default_version: 0,
             animations: true,
             scale: None,
             theme: Theme::default(),
@@ -463,6 +467,8 @@ pub struct Ui {
 
     /// The open versions submenu: (entry, selected version).
     sub: Option<(usize, usize)>,
+    /// The default tile and the version it boots instead of its newest.
+    pinned: Option<(usize, usize)>,
     /// Entry whose submenu is shown, kept while it fades out.
     sub_entry: usize,
     sub_open: Spring,
@@ -509,6 +515,10 @@ impl Ui {
         frame.fill(0);
 
         let sel = cfg.default.min(entries.len().saturating_sub(1));
+        let pinned = entries
+            .get(sel)
+            .filter(|e| cfg.default_version > 0 && cfg.default_version < e.versions.len())
+            .map(|_| (sel, cfg.default_version));
         let omega = if cfg.animations { 24.0 } else { 1e6 };
         let focus = (0..entries.len()).map(|i| Spring::new((i == sel) as u32 as f32, omega)).collect();
         let tool_focus = (0..tools.len()).map(|_| Spring::new(0.0, omega)).collect();
@@ -545,6 +555,7 @@ impl Ui {
             label_prev: Label::None,
             label_at: now - 10.0,
             sub: None,
+            pinned,
             sub_entry: 0,
             sub_open: Spring::new(0.0, omega),
             sub_y: Spring::new(0.0, omega * 1.1),
@@ -673,6 +684,17 @@ impl Ui {
         }
     }
 
+    fn version_of(&self, entry: usize) -> usize {
+        match self.pinned {
+            Some((e, v)) if e == entry => v,
+            _ => 0,
+        }
+    }
+
+    fn boot_tile(&self, entry: usize) -> Action {
+        Action::Boot { entry, version: self.version_of(entry) }
+    }
+
     fn cancel_countdown(&mut self) {
         if self.countdown.take().is_some() {
             self.countdown_cancelled = Some(self.now);
@@ -706,9 +728,9 @@ impl Ui {
             (Row::Entries, Input::Home) => self.sel = 0,
             (Row::Entries, Input::End) => self.sel = n.saturating_sub(1),
             (Row::Entries, Input::Down) if nt > 0 => self.row = Row::Tools,
-            (Row::Entries, Input::Enter) if n > 0 => return Some(Action::Boot { entry: self.sel, version: 0 }),
+            (Row::Entries, Input::Enter) if n > 0 => return Some(self.boot_tile(self.sel)),
             (Row::Entries, Input::Options) if self.entries.get(self.sel).is_some_and(|e| e.versions.len() > 1) => {
-                self.sub = Some((self.sel, 0));
+                self.sub = Some((self.sel, self.version_of(self.sel)));
                 self.sub_entry = self.sel;
                 self.sub_y.snap(0.0);
                 self.sub_scroll.snap(0.0);
@@ -725,7 +747,7 @@ impl Ui {
                     self.row = Row::Entries;
                     self.sel = i;
                     self.retarget();
-                    return Some(Action::Boot { entry: i, version: 0 });
+                    return Some(self.boot_tile(i));
                 }
             }
             _ => {}
@@ -773,7 +795,7 @@ impl Ui {
             && !self.is_booting()
         {
             self.countdown = None;
-            return Some(Action::Boot { entry: self.sel, version: 0 });
+            return Some(self.boot_tile(self.sel));
         }
         None
     }
