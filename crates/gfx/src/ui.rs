@@ -922,8 +922,8 @@ impl Ui {
         self.push_text(nodes, id, weight, size, (self.w - w) / 2, baseline, &text, color, alpha);
     }
 
-    /// Renders the next frame and returns the regions that changed.
-    pub fn render(&mut self) -> &[Rect] {
+    /// Renders the next frame, returning it with the regions that changed.
+    pub fn render(&mut self) -> (&Canvas, &[Rect]) {
         let nodes = self.layout();
         let fade = (self.global_fade().clamp(0.0, 1.0) * 256.0 + 0.5) as u32;
         let full = self.bounds();
@@ -968,7 +968,7 @@ impl Ui {
 
         self.prev = nodes.into_iter().map(|n| (n.bbox, n.key)).collect();
         self.prev_fade = fade;
-        &self.dirty
+        (&self.frame, &self.dirty)
     }
 
     fn bounds(&self) -> Rect {

@@ -48,7 +48,7 @@ impl Sim {
         while self.now < t {
             self.now += 1.0 / 60.0;
             self.ui.update(self.now);
-            let px: i64 = self.ui.render().iter().map(|r| r.area()).sum();
+            let px: i64 = self.ui.render().1.iter().map(|r| r.area()).sum();
             self.painted += px as u64;
             self.frames += 1;
         }
