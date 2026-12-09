@@ -30,6 +30,11 @@ zero-config dual boot) and pairs it with a smooth, resolution-independent UI.
   specialisation.
 - **NixOS module.** `boot.loader.openboot` installs openboot and writes boot
   entries for each generation, or sits on top of lanzaboote for Secure Boot.
+- **systemd's Boot Loader Interface.** `bootctl status` and `bootctl list`
+  report openboot, its ESP and the booted entry; `systemd-analyze` includes
+  the time spent in it; and `bootctl set-default`, `set-oneshot`,
+  `set-timeout` and `systemctl reboot --boot-loader-entry=…` /
+  `--boot-loader-menu=…` choose what openboot boots next.
 - **rEFInd-style extras.** Loads drivers from `drivers/` and `drivers_x64/`,
   remembers the last entry in NVRAM, and offers reboot into firmware setup,
   restart and shutdown.
