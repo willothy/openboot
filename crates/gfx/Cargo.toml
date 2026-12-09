@@ -8,3 +8,4 @@ license.workspace = true
 [dependencies]
 fontdue.workspace = true
 libm.workspace = true
+minipng.workspace = true

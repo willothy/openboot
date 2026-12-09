@@ -3,6 +3,7 @@ use alloc::vec::Vec;
 
 use crate::color::{blend, mul8, scale};
 use crate::geom::Rect;
+use crate::image::Image;
 use crate::mask::Mask;
 
 /// A `0x00RRGGBB` pixel buffer with a clip rectangle applied to every draw.
@@ -167,4 +168,55 @@ impl Canvas {
             }
         }
     }
+
+    /// Composites a premultiplied image at (`x`, `y`) with `alpha` opacity. If given,
+    /// `mask` (anchored at the same origin) further limits coverage, e.g. to round corners.
+    pub fn draw_image(&mut self, img: &Image, x: i32, y: i32, alpha: u32, mask: Option<&Mask>) {
+        if alpha == 0 {
+            return;
+        }
+        let dst = Rect::new(x, y, img.width, img.height).intersect(&self.clip);
+        if dst.is_empty() {
+            return;
+        }
+        let w = self.width as usize;
+        for dy in dst.y..dst.bottom() {
+            let sy = (dy - y) as usize;
+            let src = &img.pixels[sy * img.width as usize..][..img.width as usize];
+            let mrow = mask.map(|m| &m.data[sy.min(m.height as usize - 1) * m.width as usize..][..m.width as usize]);
+            let out = &mut self.pixels[dy as usize * w..][..w];
+            for dx in dst.x..dst.right() {
+                let sx = (dx - x) as usize;
+                let s = src[sx];
+                if s == 0 {
+                    continue;
+                }
+                let k = match mrow {
+                    Some(m) => mul8(m.get(sx).copied().unwrap_or(0) as u32, alpha),
+                    None => alpha,
+                };
+                if k == 0 {
+                    continue;
+                }
+                let p = &mut out[dx as usize];
+                *p = over(*p, s, k);
+            }
+        }
+    }
+}
+
+/// Premultiplied source-over with extra opacity `k` (0..=255).
+#[inline]
+fn over(dst: u32, src: u32, k: u32) -> u32 {
+    if k >= 255 && src >> 24 == 255 {
+        return src & 0x00FF_FFFF;
+    }
+    let a = mul8(src >> 24, k);
+    let ia = 255 - a;
+    let ch = |shift: u32| {
+        let s = mul8((src >> shift) & 0xFF, k);
+        let d = mul8((dst >> shift) & 0xFF, ia);
+        (s + d).min(255) << shift
+    };
+    ch(16) | ch(8) | ch(0)
 }

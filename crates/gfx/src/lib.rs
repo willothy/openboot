@@ -15,6 +15,7 @@ pub mod catalog;
 pub mod color;
 pub mod geom;
 pub mod icons;
+pub mod image;
 pub mod mask;
 pub mod text;
 pub mod ui;
