@@ -4,8 +4,10 @@
 extern crate alloc;
 
 mod clock;
+mod config;
 mod fs;
 mod logger;
+mod scan;
 
 use uefi::prelude::*;
 
