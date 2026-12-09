@@ -3,7 +3,7 @@
 //!   cargo xtask build [--release] [--arch x86_64|aarch64]
 //!   cargo xtask esp   [--release] [--demo] [--kernel PATH [--initrd PATH] [--cmdline STR]]
 //!   cargo xtask disk  [esp options]
-//!   cargo xtask run   [esp options] [--disk] [--fresh] [--secure-boot] [--shim] [--res WxH|max] [--headless] [--monitor SOCKET]
+//!   cargo xtask run   [esp options] [--disk] [--fresh] [--secure-boot] [--shim] [--res WxH|max] [--headless] [--monitor SOCKET] [--log PATH]
 //!
 //! Secure Boot (esp and run): `--secure-boot` creates test keys in target/sb,
 //! enrolls them into the VM's NVRAM, signs openboot and the demo loaders with the
@@ -37,6 +37,8 @@ struct Opts {
     res: Option<(u32, u32)>,
     headless: bool,
     monitor: Option<PathBuf>,
+    /// Where the firmware debug console (openboot's log) goes.
+    log: Option<PathBuf>,
     disk: bool,
     fresh: bool,
     secure_boot: bool,
@@ -45,7 +47,7 @@ struct Opts {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: cargo xtask <build|esp|disk|run> [--release] [--arch x86_64|aarch64] [--demo] [--kernel PATH] [--initrd PATH] [--cmdline STR] [--disk] [--fresh] [--secure-boot] [--shim] [--res WxH|max] [--headless] [--monitor SOCKET]"
+        "usage: cargo xtask <build|esp|disk|run> [--release] [--arch x86_64|aarch64] [--demo] [--kernel PATH] [--initrd PATH] [--cmdline STR] [--disk] [--fresh] [--secure-boot] [--shim] [--res WxH|max] [--headless] [--monitor SOCKET] [--log PATH]"
     );
     exit(2)
 }
@@ -61,6 +63,7 @@ fn parse(args: &[String]) -> Opts {
         res: Some((1920, 1080)),
         headless: false,
         monitor: None,
+        log: None,
         disk: false,
         fresh: false,
         secure_boot: false,
@@ -85,6 +88,7 @@ fn parse(args: &[String]) -> Opts {
                 o.shim = true;
             }
             "--monitor" => o.monitor = Some(val().into()),
+            "--log" => o.log = Some(val().into()),
             "--res" => {
                 let v = val();
                 o.res = if v == "max" {
@@ -504,7 +508,13 @@ fn qemu(o: &Opts) {
         ]);
         cmd.args([
             "-debugcon",
-            &format!("file:{}", root().join("target/debugcon.log").display()),
+            &format!(
+                "file:{}",
+                o.log
+                    .clone()
+                    .unwrap_or_else(|| root().join("target/debugcon.log"))
+                    .display()
+            ),
         ]);
         cmd.args(["-global", "isa-debugcon.iobase=0xe9"]);
     }
