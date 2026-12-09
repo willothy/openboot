@@ -148,6 +148,34 @@ fn split_generation(title: &str) -> Option<(String, String)> {
     Some((title[..at].to_string(), inner.to_string()))
 }
 
+/// Splits a version label into what tells versions apart and the details, for
+/// the two columns of the versions list:
+/// `Generation 42 NixOS 26.05 (Linux 6.18.67), built on 2026-12-08` becomes
+/// `Generation 42` and `Linux 6.18.67 · 2026-12-08`; lanzaboote's
+/// `Generation 42, 2026-12-08 14:03:11` becomes `Generation 42` and the date.
+pub fn version_columns(v: &str) -> (String, Option<String>) {
+    let Some(rest) = v.strip_prefix("Generation ") else {
+        return (v.to_string(), None);
+    };
+    let n_end = rest.find([' ', ',']).unwrap_or(rest.len());
+    let name = format!("Generation {}", &rest[..n_end]);
+    let rest = &rest[n_end..];
+    let kernel = rest.find("(Linux ").and_then(|at| {
+        let k = &rest[at + 1..];
+        Some(&k[..k.find(')')?])
+    });
+    let date = match rest.find("built on ") {
+        Some(at) => Some(rest[at + 9..].trim()),
+        None => rest.strip_prefix(", ").map(str::trim),
+    };
+    let details: Vec<&str> = [kernel, date]
+        .into_iter()
+        .flatten()
+        .filter(|d| !d.is_empty())
+        .collect();
+    (name, (!details.is_empty()).then(|| details.join(" · ")))
+}
+
 /// Groups entries of the same family on the same volume, each group newest first.
 /// Groups keep the position of their first member.
 pub fn group(entries: &[BootEntry]) -> Vec<Vec<usize>> {

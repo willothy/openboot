@@ -159,12 +159,20 @@ fn default_index(cfg: &Config, requests: &bli::Requests, found: &Found) -> (usiz
 
 fn ui_entry(found: &Found, group: &[usize], art: &mut Art) -> ui::Entry {
     let e = &found.entries[group[0]];
+    // A row is `name\tdetails`; a specialisation's name gains what its title adds, e.g. "(gaming)".
     let label = |m: &BootEntry| {
-        let v = m.version.clone().unwrap_or_else(|| m.subtitle.clone());
-        if m.title == e.title {
-            v
-        } else {
-            format!("{} · {v}", m.title)
+        let (name, details) = match &m.version {
+            Some(v) => scan::version_columns(v),
+            None => (m.subtitle.clone(), None),
+        };
+        let name = match m.title.strip_prefix(e.title.as_str()) {
+            _ if m.title == e.title => name,
+            Some(extra) => format!("{name}{extra}"),
+            None => format!("{} · {name}", m.title),
+        };
+        match details {
+            Some(d) => format!("{name}\t{d}"),
+            None => name,
         }
     };
     ui::Entry {
