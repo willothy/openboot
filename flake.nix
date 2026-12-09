@@ -11,7 +11,14 @@
     {
       devShells = forAll (pkgs: {
         default = pkgs.mkShell {
-          packages = [ pkgs.rustup pkgs.qemu ];
+          packages = with pkgs; [
+            rustup
+            just
+            qemu
+            gptfdisk
+            dosfstools
+            mtools
+          ];
           OVMF_CODE = "${pkgs.OVMF.fd}/FV/OVMF_CODE.fd";
           OVMF_VARS = "${pkgs.OVMF.fd}/FV/OVMF_VARS.fd";
         };
