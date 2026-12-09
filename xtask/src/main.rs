@@ -3,7 +3,7 @@
 //!   cargo xtask build [--release] [--arch x86_64|aarch64]
 //!   cargo xtask esp   [--release] [--demo] [--kernel PATH [--initrd PATH] [--cmdline STR]]
 //!   cargo xtask disk  [esp options]
-//!   cargo xtask run   [esp options] [--disk] [--fresh] [--res WxH] [--headless] [--monitor SOCKET]
+//!   cargo xtask run   [esp options] [--disk] [--fresh] [--res WxH|max] [--headless] [--monitor SOCKET]
 //!
 //! `run` boots the ESP in QEMU with OVMF. Firmware is found via `$OVMF_CODE` and
 //! `$OVMF_VARS`, `$OVMF_DIR`, or common distro paths. `--demo` adds copies of
@@ -25,6 +25,7 @@ struct Opts {
     kernel: Option<PathBuf>,
     initrd: Option<PathBuf>,
     cmdline: String,
+    /// Guest resolution; `None` lets openboot pick the largest mode.
     res: Option<(u32, u32)>,
     headless: bool,
     monitor: Option<PathBuf>,
@@ -33,7 +34,7 @@ struct Opts {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: cargo xtask <build|esp|disk|run> [--release] [--arch x86_64|aarch64] [--demo] [--kernel PATH] [--initrd PATH] [--cmdline STR] [--disk] [--fresh] [--res WxH] [--headless] [--monitor SOCKET]");
+    eprintln!("usage: cargo xtask <build|esp|disk|run> [--release] [--arch x86_64|aarch64] [--demo] [--kernel PATH] [--initrd PATH] [--cmdline STR] [--disk] [--fresh] [--res WxH|max] [--headless] [--monitor SOCKET]");
     exit(2)
 }
 
@@ -45,7 +46,7 @@ fn parse(args: &[String]) -> Opts {
         kernel: None,
         initrd: None,
         cmdline: String::from("console=ttyS0 console=tty0"),
-        res: None,
+        res: Some((1920, 1080)),
         headless: false,
         monitor: None,
         disk: false,
@@ -67,8 +68,12 @@ fn parse(args: &[String]) -> Opts {
             "--monitor" => o.monitor = Some(val().into()),
             "--res" => {
                 let v = val();
-                let (w, h) = v.split_once('x').unwrap_or_else(|| usage());
-                o.res = Some((w.parse().unwrap_or_else(|_| usage()), h.parse().unwrap_or_else(|_| usage())));
+                o.res = if v == "max" {
+                    None
+                } else {
+                    let (w, h) = v.split_once('x').unwrap_or_else(|| usage());
+                    Some((w.parse().unwrap_or_else(|_| usage()), h.parse().unwrap_or_else(|_| usage())))
+                };
             }
             _ => usage(),
         }
@@ -129,7 +134,12 @@ fn esp(o: &Opts, debugcon: bool) -> PathBuf {
     let _ = fs::remove_dir_all(&esp);
     let suffix = efi_suffix(&o.arch);
     copy(&bin, &esp.join(format!("EFI/BOOT/BOOT{}.EFI", suffix.to_uppercase())));
-    copy(&root().join("examples/openboot.toml"), &esp.join("EFI/BOOT/openboot.toml"));
+    let mut config = fs::read_to_string(root().join("examples/openboot.toml")).unwrap();
+    if let Some((w, h)) = o.res {
+        config = config.replace("resolution = \"max\"", &format!("resolution = \"{w}x{h}\""));
+    }
+    fs::create_dir_all(esp.join("EFI/BOOT")).unwrap();
+    fs::write(esp.join("EFI/BOOT/openboot.toml"), config).unwrap();
 
     if o.demo {
         for dir in ["fedora", "debian", "nixos"] {
@@ -243,7 +253,7 @@ fn qemu(o: &Opts) {
         if Path::new("/dev/kvm").exists() {
             cmd.args(["-enable-kvm", "-cpu", "host"]);
         }
-        let (w, h) = o.res.unwrap_or((1920, 1080));
+        let (w, h) = o.res.unwrap_or((3840, 2160));
         cmd.args(["-vga", "none", "-device", &format!("VGA,xres={w},yres={h},vgamem_mb=64")]);
         cmd.args(["-debugcon", &format!("file:{}", root().join("target/debugcon.log").display())]);
         cmd.args(["-global", "isa-debugcon.iobase=0xe9"]);
