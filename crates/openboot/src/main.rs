@@ -5,7 +5,9 @@ extern crate alloc;
 
 mod clock;
 mod config;
+mod display;
 mod fs;
+mod input;
 mod logger;
 mod scan;
 
