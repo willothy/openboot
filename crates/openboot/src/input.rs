@@ -23,8 +23,10 @@ fn map(key: Key) -> Option<Input> {
         Key::Special(ScanCode::HOME) => Input::Home,
         Key::Special(ScanCode::END) => Input::End,
         Key::Special(ScanCode::ESCAPE) => Input::Escape,
+        Key::Special(ScanCode::FUNCTION_2 | ScanCode::INSERT) => Input::Options,
         Key::Printable(c) => match char::from(c) {
             '\r' | '\n' => Input::Enter,
+            '\t' => Input::Options,
             'h' => Input::Left,
             'l' => Input::Right,
             'k' => Input::Up,

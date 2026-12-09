@@ -72,7 +72,8 @@ fn main() -> Status {
         return text_fallback(&found, default, &cfg, &origin);
     };
     logger::graphics_started();
-    let mut app = App::new(display, &found, default, &cfg, &origin);
+    let groups = scan::group(&found.entries);
+    let mut app = App::new(display, &found, &groups, default, &cfg, &origin);
     app.ui.set_lock(if sb.setup_mode {
         Some(ui::Lock::Unlocked)
     } else if sb.enabled {
@@ -83,7 +84,7 @@ fn main() -> Status {
     if let Some(e) = cfg_error {
         app.ui.notify(e);
     }
-    app.run(&found, &cfg, &origin)
+    app.run(&found, &groups, &cfg, &origin)
 }
 
 fn load_config(origin: &Origin) -> (Config, Option<String>) {
@@ -118,11 +119,17 @@ fn default_index(cfg: &Config, found: &Found) -> usize {
     pick.filter(|&i| i < entries.len()).unwrap_or(0)
 }
 
-fn ui_entry(e: &BootEntry, art: &mut Art) -> ui::Entry {
+fn ui_entry(found: &Found, group: &[usize], art: &mut Art) -> ui::Entry {
+    let e = &found.entries[group[0]];
+    let label = |m: &BootEntry| {
+        let v = m.version.clone().unwrap_or_else(|| m.subtitle.clone());
+        if m.title == e.title { v } else { format!("{} · {v}", m.title) }
+    };
     ui::Entry {
         title: e.title.clone(),
         subtitle: e.subtitle.clone(),
         icon: catalog::icon(&e.os, &e.title),
+        versions: if group.len() > 1 { group.iter().map(|&i| label(&found.entries[i])).collect() } else { Vec::new() },
         image: art.entry(e),
     }
 }
@@ -198,12 +205,13 @@ struct App {
 }
 
 impl App {
-    fn new(display: Display, found: &Found, default: usize, cfg: &Config, origin: &Origin) -> Self {
+    fn new(display: Display, found: &Found, groups: &[Vec<usize>], default: usize, cfg: &Config, origin: &Origin) -> Self {
         let clock = Clock::new();
         let (w, h) = display.size();
         let typo = Typography::new(REGULAR, SEMIBOLD).expect("bundled fonts are valid");
         let mut art = Art::new(origin, &cfg.display.icons);
-        let entries: Vec<ui::Entry> = found.entries.iter().map(|e| ui_entry(e, &mut art)).collect();
+        let entries: Vec<ui::Entry> = groups.iter().map(|g| ui_entry(found, g, &mut art)).collect();
+        let default = groups.iter().position(|g| g.contains(&default)).unwrap_or(0);
         let mut tools = Vec::new();
         if system::firmware_setup_supported() {
             tools.push(Tool::Firmware);
@@ -274,7 +282,7 @@ impl App {
         }
     }
 
-    fn run(&mut self, found: &Found, cfg: &Config, origin: &Origin) -> ! {
+    fn run(&mut self, found: &Found, groups: &[Vec<usize>], cfg: &Config, origin: &Origin) -> ! {
         loop {
             let started = self.clock.micros();
             let mut action = None;
@@ -284,7 +292,11 @@ impl App {
             }
             action = action.or(self.frame());
             match action {
-                Some(Action::Boot(i)) => self.boot(found, i, cfg, origin),
+                Some(Action::Boot { entry, version }) => {
+                    if let Some(&i) = groups.get(entry).and_then(|g| g.get(version)) {
+                        self.boot(found, i, entry, cfg, origin);
+                    }
+                }
                 Some(Action::Tool(t)) => self.tool(t),
                 None => {}
             }
@@ -296,10 +308,11 @@ impl App {
         }
     }
 
-    fn boot(&mut self, found: &Found, i: usize, cfg: &Config, origin: &Origin) {
+    /// Boots `found.entries[i]`, animating tile `tile` of the menu.
+    fn boot(&mut self, found: &Found, i: usize, tile: usize, cfg: &Config, origin: &Origin) {
         let e = &found.entries[i];
         log::info!("booting {} ({})", e.title, e.path);
-        self.ui.begin_boot(i);
+        self.ui.begin_boot(tile);
         let loaded = {
             let App { display, ui, clock, .. } = self;
             launch::load(e.device, &e.path, e.options.as_deref(), |p| {

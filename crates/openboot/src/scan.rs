@@ -32,6 +32,11 @@ pub struct BootEntry {
     pub options: Option<String>,
     /// Explicit PNG icon, from a manual entry.
     pub icon_path: Option<String>,
+    /// Entries of one family (a BLS `sort-key`, a UKI `ID`) share a tile, with
+    /// the newest booting by default and the rest in a submenu.
+    pub family: Option<String>,
+    /// How this entry is labelled in its family's submenu, e.g. "Generation 42, ...".
+    pub version: Option<String>,
 }
 
 impl BootEntry {
@@ -132,6 +137,47 @@ pub fn scan(volumes: &mut [Volume], origin: &Origin, cfg: &Config) -> Found {
     found
 }
 
+/// Groups entries of the same family on the same volume, each group newest first.
+/// Groups keep the position of their first member.
+pub fn group(entries: &[BootEntry]) -> Vec<Vec<usize>> {
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    for (i, e) in entries.iter().enumerate() {
+        let existing = e.family.as_ref().and_then(|f| {
+            groups.iter().position(|g| {
+                let head = &entries[g[0]];
+                head.device == e.device && head.family.as_ref() == Some(f)
+            })
+        });
+        match existing {
+            Some(g) => groups[g].push(i),
+            None => groups.push(alloc::vec![i]),
+        }
+    }
+    for g in &mut groups {
+        g.sort_by(|&a, &b| newer_first(&entries[a], &entries[b]));
+    }
+    groups
+}
+
+/// Orders by the first number in the version (a NixOS generation, a kernel's
+/// major version) descending, puts specialisations (a `specialisation` path, or a
+/// longer title such as "NixOS (gaming)") after their base entry, then
+/// falls back to a descending natural sort.
+fn newer_first(a: &BootEntry, b: &BootEntry) -> core::cmp::Ordering {
+    let label = |e: &BootEntry| e.version.clone().unwrap_or_else(|| String::from(file_name(&e.path)));
+    let (la, lb) = (label(a), label(b));
+    let first_number = |s: &str| -> u64 {
+        let digits: String = s.chars().skip_while(|c| !c.is_ascii_digit()).take_while(|c| c.is_ascii_digit()).collect();
+        digits.parse().unwrap_or(0)
+    };
+    let special = |e: &BootEntry| contains_ci(&e.path, "specialisation");
+    first_number(&lb)
+        .cmp(&first_number(&la))
+        .then(special(a).cmp(&special(b)))
+        .then(a.title.len().cmp(&b.title.len()))
+        .then_with(|| version_cmp(&lb, &la))
+}
+
 fn manual(volumes: &mut [Volume], origin: &Origin, m: &ManualEntry) -> Option<(BootEntry, String)> {
     let vol = match &m.volume {
         Some(label) => volumes.iter().find(|v| v.label.eq_ignore_ascii_case(label)),
@@ -158,6 +204,8 @@ fn manual(volumes: &mut [Volume], origin: &Origin, m: &ManualEntry) -> Option<(B
             path,
             options: (!opts.is_empty()).then(|| opts.join(" ")),
             icon_path,
+            family: None,
+            version: None,
         },
         vol.label.clone(),
     ))
@@ -177,9 +225,10 @@ impl VolumeScan<'_> {
         display_label(&self.vol.label)
     }
 
-    fn push(&mut self, title: String, detail: &str, os: String, path: String, options: Option<String>) {
+    /// Adds an entry unless it is openboot itself, returning it for further details.
+    fn push(&mut self, title: String, detail: &str, os: String, path: String, options: Option<String>) -> Option<&mut BootEntry> {
         if self.origin.is(self.vol.handle, &path) {
-            return;
+            return None;
         }
         if let Some(sz) = self.vol.file_size(&path) {
             self.sizes.push(sz);
@@ -193,12 +242,24 @@ impl VolumeScan<'_> {
             path,
             options,
             icon_path: None,
+            family: None,
+            version: None,
         });
+        self.out.last_mut()
     }
 
     fn bls(&mut self) {
         let dir = "\\loader\\entries";
-        let mut found: Vec<(String, String, String, String, Option<String>)> = Vec::new();
+        struct Found {
+            title: String,
+            detail: String,
+            os: String,
+            path: String,
+            opts: Option<String>,
+            family: String,
+            version: Option<String>,
+        }
+        let mut found: Vec<Found> = Vec::new();
         for f in self.vol.list(dir) {
             if f.is_dir || !f.name.to_ascii_lowercase().ends_with(".conf") {
                 continue;
@@ -221,16 +282,24 @@ impl VolumeScan<'_> {
             self.kernels_claimed.push(path.to_ascii_lowercase());
             let title = bls.title.clone().unwrap_or_else(|| f.name.trim_end_matches(".conf").to_string());
             let detail = match &bls.version {
+                Some(v) if v.starts_with("Generation") => v.clone(),
                 Some(v) => format!("Linux {v}"),
                 None => file_name(&path).to_string(),
             };
-            let os = bls.sort_key.clone().unwrap_or_else(|| guess_os(&title));
+            let os = match (guess_os(&title), &bls.sort_key) {
+                (g, Some(k)) if g == "linux" => k.clone(),
+                (g, _) => g,
+            };
             let opts = (!opts.is_empty()).then(|| core::mem::take(&mut opts).join(" "));
-            found.push((title, detail, os, path, opts));
+            let family = bls.sort_key.clone().unwrap_or_else(|| title.clone());
+            found.push(Found { title, detail, os, path, opts, family, version: bls.version.clone() });
         }
-        found.sort_by(|a, b| version_cmp(&b.1, &a.1));
-        for (title, detail, os, path, opts) in found {
-            self.push(title, &detail, os, path, opts);
+        found.sort_by(|a, b| version_cmp(&b.detail, &a.detail));
+        for f in found {
+            if let Some(e) = self.push(f.title, &f.detail, f.os, f.path, f.opts) {
+                e.family = Some(f.family);
+                e.version = f.version;
+            }
         }
     }
 
@@ -242,18 +311,31 @@ impl VolumeScan<'_> {
             }
             let path = join(dir, &f.name);
             let osrel = pe_section(self.vol, &path, ".osrel").map(|b| OsRelease::parse(&String::from_utf8_lossy(&b)));
-            let (title, os, detail) = match osrel {
-                Some(r) => (
-                    r.pretty_name.or(r.name).unwrap_or_else(|| f.name.clone()),
-                    r.id.unwrap_or_else(|| String::from("linux")),
-                    match r.version_id {
-                        Some(v) => format!("Unified kernel image · {v}"),
-                        None => String::from("Unified kernel image"),
-                    },
-                ),
-                None => (f.name.trim_end_matches(".efi").to_string(), String::from("linux"), String::from("Unified kernel image")),
+            let Some(r) = osrel else {
+                self.push(f.name.trim_end_matches(".efi").to_string(), "Unified kernel image", String::from("linux"), path, None);
+                continue;
             };
-            self.push(title, &detail, os, path, None);
+            let mut title = r.pretty_name.or(r.name).unwrap_or_else(|| f.name.clone());
+            // Lanzaboote puts the generation in PRETTY_NAME as "<label> (<VERSION_ID>)".
+            if let Some(v) = &r.version_id
+                && let Some(t) = title.strip_suffix(&format!(" ({v})"))
+            {
+                title = t.to_string();
+            }
+            let id = r.id.unwrap_or_else(|| String::from("linux"));
+            let os = match guess_os(&title) {
+                g if g == "linux" => id.clone(),
+                g => g,
+            };
+            let detail = match &r.version_id {
+                Some(v) if v.starts_with("Generation") => v.clone(),
+                Some(v) => format!("Unified kernel image · {v}"),
+                None => String::from("Unified kernel image"),
+            };
+            if let Some(e) = self.push(title, &detail, os, path, None) {
+                e.family = Some(id);
+                e.version = r.version_id;
+            }
         }
     }
 
