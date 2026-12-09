@@ -29,7 +29,6 @@ pub fn open_shared<P: ProtocolPointer + ?Sized>(handle: Handle) -> uefi::Result<
 pub struct DirEntry {
     pub name: String,
     pub is_dir: bool,
-    pub size: u64,
 }
 
 pub struct Volume {
@@ -156,7 +155,6 @@ impl Volume {
             out.push(DirEntry {
                 name,
                 is_dir: info.is_directory(),
-                size: info.file_size(),
             });
         }
         out.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));

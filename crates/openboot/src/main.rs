@@ -14,10 +14,302 @@ mod logger;
 mod scan;
 mod system;
 
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::time::Duration;
+
+use openboot_gfx::catalog;
+use openboot_gfx::text::Typography;
+use openboot_gfx::ui::{self, Action, Tool, Ui};
+use uefi::boot;
 use uefi::prelude::*;
+use uefi::runtime::ResetType;
+
+use crate::clock::Clock;
+use crate::config::{Config, DefaultEntry};
+use crate::display::Display;
+use crate::scan::{BootEntry, Found, Origin};
+
+const REGULAR: &[u8] = include_bytes!("../../../assets/fonts/Inter-Regular.ttf");
+const SEMIBOLD: &[u8] = include_bytes!("../../../assets/fonts/Inter-SemiBold.ttf");
+const FRAME: Duration = Duration::from_micros(16_667);
 
 #[entry]
 fn main() -> Status {
     logger::init();
-    Status::SUCCESS
+    let _ = boot::set_watchdog_timer(0, 0x10000, None);
+    log::info!("openboot {}", env!("CARGO_PKG_VERSION"));
+
+    let Some(origin) = system::origin() else {
+        log::error!("can't determine where openboot was loaded from");
+        return Status::LOAD_ERROR;
+    };
+    log::info!("loaded from {}", origin.path);
+
+    let (cfg, cfg_error) = load_config(&origin);
+    if cfg.scan.drivers {
+        drivers::load(&origin);
+    }
+    let mut volumes = fs::volumes();
+    let found = scan::scan(&mut volumes, &origin, &cfg);
+    drop(volumes);
+    let default = default_index(&cfg, &found);
+    log::info!("{} entries, default {default}", found.entries.len());
+
+    if cfg.timeout < 0 && !found.entries.is_empty() && input::poll().is_none() {
+        boot_now(&found, default, &cfg, &origin);
+    }
+
+    let Some(display) = Display::open(cfg.resolution()) else {
+        log::warn!("no graphics output; booting the default entry");
+        return text_fallback(&found, default, &cfg, &origin);
+    };
+    logger::graphics_started();
+    let mut app = App::new(display, &found, default, &cfg);
+    if let Some(e) = cfg_error {
+        app.ui.notify(e);
+    }
+    app.run(&found, &cfg, &origin)
+}
+
+fn load_config(origin: &Origin) -> (Config, Option<String>) {
+    let path = fs::join(origin.dir(), "openboot.toml");
+    match fs::Volume::open(origin.device).ok().and_then(|mut v| v.read_string(&path, 64 * 1024)) {
+        Some(text) => Config::parse(&text),
+        None => {
+            log::info!("no {path}; using defaults");
+            (Config::default(), None)
+        }
+    }
+}
+
+fn default_index(cfg: &Config, found: &Found) -> usize {
+    let entries = &found.entries;
+    let by_key = |key: &str| {
+        entries
+            .iter()
+            .zip(&found.labels)
+            .position(|(e, label)| e.key(label) == key)
+    };
+    let pick = match &cfg.default {
+        DefaultEntry::Index(i) => Some(i.saturating_sub(1)),
+        DefaultEntry::Name(n) if n == "last" => system::last_entry().and_then(|k| by_key(&k)),
+        DefaultEntry::Name(n) => {
+            let n = n.to_ascii_lowercase();
+            entries.iter().position(|e| {
+                e.title.to_ascii_lowercase().contains(&n) || e.path.to_ascii_lowercase().contains(&n)
+            })
+        }
+    };
+    pick.filter(|&i| i < entries.len()).unwrap_or(0)
+}
+
+fn ui_entry(e: &BootEntry) -> ui::Entry {
+    ui::Entry {
+        title: e.title.clone(),
+        subtitle: e.subtitle.clone(),
+        icon: catalog::icon(&e.os, &e.title),
+    }
+}
+
+fn before_launch(found: &Found, i: usize, cfg: &Config, origin: &Origin) {
+    system::remember(&found.entries[i].key(&found.labels[i]));
+    if cfg.log {
+        write_log(origin);
+    }
+}
+
+fn write_log(origin: &Origin) {
+    use uefi::proto::media::file::{File, FileAttribute, FileMode};
+    use uefi::proto::media::fs::SimpleFileSystem;
+    let path = fs::join(origin.dir(), "openboot.log");
+    let Ok(mut sfs) = fs::open_shared::<SimpleFileSystem>(origin.device) else { return };
+    let Ok(mut root) = sfs.open_volume() else { return };
+    let Ok(name) = uefi::CString16::try_from(path.as_str()) else { return };
+    if let Ok(f) = root.open(&name, FileMode::Read, FileAttribute::empty()) {
+        let _ = f.delete();
+    }
+    if let Some(mut f) = root
+        .open(&name, FileMode::CreateReadWrite, FileAttribute::empty())
+        .ok()
+        .and_then(|f| f.into_regular_file())
+    {
+        let _ = f.write(logger::contents().as_bytes());
+        let _ = f.flush();
+    }
+}
+
+fn boot_now(found: &Found, i: usize, cfg: &Config, origin: &Origin) {
+    let e = &found.entries[i];
+    log::info!("booting {} ({})", e.title, e.path);
+    match launch::load(e.device, &e.path, e.options.as_deref(), |_| {}) {
+        Ok(loaded) => {
+            before_launch(found, i, cfg, origin);
+            if let Err(err) = launch::start(loaded) {
+                log::error!("{}: {err}", e.title);
+            }
+        }
+        Err(err) => log::error!("{}: {err}", e.title),
+    }
+}
+
+fn text_fallback(found: &Found, default: usize, cfg: &Config, origin: &Origin) -> Status {
+    if found.entries.is_empty() {
+        log::error!("no boot entries found");
+        boot::stall(Duration::from_secs(10));
+        return Status::NOT_FOUND;
+    }
+    for (i, e) in found.entries.iter().enumerate() {
+        log::info!("  {}. {} — {}", i + 1, e.title, e.subtitle);
+    }
+    let mut choice = default;
+    if cfg.timeout != 0 {
+        input::wait(Duration::from_secs(cfg.timeout.max(1) as u64));
+    }
+    if let Some(ui::Input::Char(c @ '1'..='9')) = input::poll() {
+        choice = (c as usize - '1' as usize).min(found.entries.len() - 1);
+    }
+    boot_now(found, choice, cfg, origin);
+    Status::LOAD_ERROR
+}
+
+struct App {
+    display: Display,
+    ui: Ui,
+    clock: Clock,
+    clock_enabled: bool,
+    last_tick: u64,
+}
+
+impl App {
+    fn new(display: Display, found: &Found, default: usize, cfg: &Config) -> Self {
+        let clock = Clock::new();
+        let (w, h) = display.size();
+        let typo = Typography::new(REGULAR, SEMIBOLD).expect("bundled fonts are valid");
+        let entries: Vec<ui::Entry> = found.entries.iter().map(ui_entry).collect();
+        let mut tools = Vec::new();
+        if system::firmware_setup_supported() {
+            tools.push(Tool::Firmware);
+        }
+        tools.push(Tool::Restart);
+        tools.push(Tool::Shutdown);
+
+        let mut theme = ui::Theme::default();
+        if let Some(c) = cfg.display.accent.as_deref().and_then(openboot_gfx::color::parse_hex) {
+            theme.accent = c;
+        }
+        let ui_cfg = ui::Config {
+            timeout: (cfg.timeout > 0).then_some(cfg.timeout as f32),
+            default,
+            animations: cfg.display.animations,
+            scale: cfg.display.scale,
+            theme,
+            ..ui::Config::default()
+        };
+        let mut ui = Ui::new(w, h, typo, entries, tools, ui_cfg, clock.now());
+        if cfg.display.clock {
+            ui.set_clock(system::clock_text().unwrap_or_default());
+        }
+        Self {
+            display,
+            ui,
+            clock_enabled: cfg.display.clock,
+            last_tick: clock.micros(),
+            clock,
+        }
+    }
+
+    fn frame(&mut self) -> Option<Action> {
+        let now = self.clock.micros();
+        if self.clock_enabled && now - self.last_tick > 1_000_000 {
+            self.last_tick = now;
+            if let Some(t) = system::clock_text() {
+                self.ui.set_clock(t);
+            }
+        }
+        let action = self.ui.update(now as f32 / 1_000_000.0);
+        let (frame, dirty) = self.ui.render();
+        self.display.present(frame, dirty);
+        action
+    }
+
+    fn pace(&self, started: u64) {
+        let spent = self.clock.micros().saturating_sub(started);
+        let budget = FRAME.as_micros() as u64;
+        if spent < budget {
+            boot::stall(Duration::from_micros(budget - spent));
+        }
+    }
+
+    fn run(&mut self, found: &Found, cfg: &Config, origin: &Origin) -> ! {
+        loop {
+            let started = self.clock.micros();
+            let mut action = None;
+            while let Some(i) = input::poll() {
+                action = action.or(self.ui.handle(i));
+            }
+            action = action.or(self.frame());
+            match action {
+                Some(Action::Boot(i)) => self.boot(found, i, cfg, origin),
+                Some(Action::Tool(t)) => self.tool(t),
+                None => {}
+            }
+            if self.ui.is_animating() {
+                self.pace(started);
+            } else {
+                input::wait(Duration::from_millis(250));
+            }
+        }
+    }
+
+    fn boot(&mut self, found: &Found, i: usize, cfg: &Config, origin: &Origin) {
+        let e = &found.entries[i];
+        log::info!("booting {} ({})", e.title, e.path);
+        self.ui.begin_boot(i);
+        let loaded = {
+            let App { display, ui, clock, .. } = self;
+            launch::load(e.device, &e.path, e.options.as_deref(), |p| {
+                ui.set_progress(p);
+                ui.update(clock.now());
+                let (frame, dirty) = ui.render();
+                display.present(frame, dirty);
+            })
+        };
+        let loaded = match loaded {
+            Ok(l) => l,
+            Err(err) => {
+                log::error!("{}: {err}", e.title);
+                self.ui.abort_boot(format!("Couldn't load {}: {err}", e.title));
+                return;
+            }
+        };
+        self.ui.finish_loading();
+        while !self.ui.ready_to_launch() {
+            let started = self.clock.micros();
+            self.frame();
+            self.pace(started);
+        }
+        before_launch(found, i, cfg, origin);
+        let result = launch::start(loaded);
+        self.display.restore();
+        let msg = match result {
+            Ok(()) => format!("{} exited", e.title),
+            Err(err) => format!("{} failed: {err}", e.title),
+        };
+        log::warn!("{msg}");
+        self.ui.abort_boot(msg);
+    }
+
+    fn tool(&mut self, t: Tool) {
+        match t {
+            Tool::Restart => system::reset(ResetType::COLD),
+            Tool::Shutdown => system::reset(ResetType::SHUTDOWN),
+            Tool::Firmware => {
+                if let Err(e) = system::reboot_to_firmware() {
+                    self.ui.notify(e);
+                }
+            }
+        }
+    }
 }
