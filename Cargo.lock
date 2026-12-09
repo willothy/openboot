@@ -158,10 +158,19 @@ name = "openboot"
 version = "0.1.0"
 dependencies = [
  "log",
+ "openboot-config",
+ "openboot-gfx",
+ "uefi",
+]
+
+[[package]]
+name = "openboot-config"
+version = "0.1.0"
+dependencies = [
+ "log",
  "openboot-gfx",
  "serde",
  "toml",
- "uefi",
 ]
 
 [[package]]

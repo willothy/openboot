@@ -1,10 +1,16 @@
 //! `openboot.toml`, read from the directory openboot was loaded from.
 //! See `examples/openboot.toml` for every option.
 
+#![no_std]
+
+extern crate alloc;
+
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use openboot_gfx::image::Image;
+use openboot_gfx::ui;
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
@@ -165,6 +171,29 @@ impl Config {
                     ))
                 })
                 .unwrap_or(Resolution::Max),
+        }
+    }
+
+    /// The menu's look; `wallpaper` is the decoded `display.background`.
+    pub fn ui(&self, wallpaper: Option<Image>) -> ui::Config {
+        let mut theme = ui::Theme::default();
+        if let Some(c) = self
+            .display
+            .accent
+            .as_deref()
+            .and_then(openboot_gfx::color::parse_hex)
+        {
+            theme.accent = c;
+        }
+        theme.wallpaper = wallpaper;
+        theme.wallpaper_dim = (self.display.background_dim.clamp(0.0, 1.0) * 255.0) as u32;
+        ui::Config {
+            timeout: (self.timeout > 0).then_some(self.timeout as f32),
+            animations: self.display.animations,
+            scale: self.display.scale,
+            theme,
+            icon_backdrop: self.display.icon_backdrop,
+            ..ui::Config::default()
         }
     }
 }

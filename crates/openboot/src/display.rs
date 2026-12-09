@@ -5,8 +5,8 @@ use uefi::proto::console::gop::{
     BltOp, BltPixel, BltRegion, EdidActive, EdidDiscovered, GraphicsOutput, PixelFormat,
 };
 
-use crate::config::Resolution;
 use crate::fs::open_shared;
+use openboot_config::Resolution;
 
 pub struct Display {
     gop: ScopedProtocol<GraphicsOutput>,

@@ -12,8 +12,8 @@ use alloc::vec::Vec;
 
 use uefi::Handle;
 
-use crate::config::{Config, ManualEntry, Source};
 use crate::fs::{Volume, file_name, join, parent};
+use openboot_config::{Config, ManualEntry, Source};
 
 #[cfg(target_arch = "x86_64")]
 pub const ARCH: &str = "x64";

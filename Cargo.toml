@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["crates/gfx", "crates/install", "crates/openboot", "crates/preview", "xtask"]
-default-members = ["crates/gfx", "crates/install", "crates/preview", "xtask"]
+members = ["crates/config", "crates/gfx", "crates/install", "crates/openboot", "crates/preview", "xtask"]
+default-members = ["crates/config", "crates/gfx", "crates/install", "crates/preview", "xtask"]
 
 [workspace.package]
 version = "0.1.0"
@@ -9,6 +9,7 @@ edition = "2024"
 license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
+openboot-config = { path = "crates/config" }
 openboot-gfx = { path = "crates/gfx" }
 fontdue = { version = "0.9.5", default-features = false, features = ["hashbrown"] }
 libm = "0.2.16"

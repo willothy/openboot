@@ -6,7 +6,6 @@ extern crate alloc;
 mod art;
 mod bli;
 mod clock;
-mod config;
 mod display;
 mod drivers;
 mod fs;
@@ -33,9 +32,9 @@ use uefi::runtime::ResetType;
 
 use crate::art::Art;
 use crate::clock::Clock;
-use crate::config::{Config, DefaultEntry};
 use crate::display::Display;
 use crate::scan::{BootEntry, Found, Origin};
+use openboot_config::{Config, DefaultEntry};
 
 const REGULAR: &[u8] = include_bytes!("../../../assets/fonts/Inter-Regular.ttf");
 const SEMIBOLD: &[u8] = include_bytes!("../../../assets/fonts/Inter-SemiBold.ttf");
@@ -359,30 +358,15 @@ impl App {
         tools.push(Tool::Restart);
         tools.push(Tool::Shutdown);
 
-        let mut theme = ui::Theme::default();
-        if let Some(c) = cfg
-            .display
-            .accent
-            .as_deref()
-            .and_then(openboot_gfx::color::parse_hex)
-        {
-            theme.accent = c;
-        }
-        theme.wallpaper = cfg
+        let wallpaper = cfg
             .display
             .background
             .as_deref()
             .and_then(|p| art.background(p));
-        theme.wallpaper_dim = (cfg.display.background_dim.clamp(0.0, 1.0) * 255.0) as u32;
         let ui_cfg = ui::Config {
-            timeout: (cfg.timeout > 0).then_some(cfg.timeout as f32),
             default,
             default_version,
-            animations: cfg.display.animations,
-            scale: cfg.display.scale,
-            theme,
-            icon_backdrop: cfg.display.icon_backdrop,
-            ..ui::Config::default()
+            ..cfg.ui(wallpaper)
         };
         let t0 = clock.micros();
         let tools = tools

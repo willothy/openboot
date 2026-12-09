@@ -10,11 +10,10 @@ test = false
 bench = false
 
 [dependencies]
+openboot-config.workspace = true
 openboot-gfx.workspace = true
 log.workspace = true
 uefi.workspace = true
-serde.workspace = true
-toml.workspace = true
 
 [features]
 debugcon = []
