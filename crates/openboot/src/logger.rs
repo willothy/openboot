@@ -57,7 +57,9 @@ impl Write for Debugcon {
     fn write_str(&mut self, s: &str) -> core::fmt::Result {
         for b in s.bytes() {
             // SAFETY: port 0xE9 is QEMU's debugcon; this feature is only enabled for VM builds.
-            unsafe { core::arch::asm!("out 0xe9, al", in("al") b, options(nomem, nostack, preserves_flags)) };
+            unsafe {
+                core::arch::asm!("out 0xe9, al", in("al") b, options(nomem, nostack, preserves_flags))
+            };
         }
         Ok(())
     }

@@ -4,9 +4,11 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use uefi::boot::{self, OpenProtocolAttributes, OpenProtocolParams, ScopedProtocol};
-use uefi::proto::media::file::{Directory, File, FileAttribute, FileInfo, FileMode, FileSystemVolumeLabel, RegularFile};
-use uefi::proto::media::fs::SimpleFileSystem;
 use uefi::proto::ProtocolPointer;
+use uefi::proto::media::file::{
+    Directory, File, FileAttribute, FileInfo, FileMode, FileSystemVolumeLabel, RegularFile,
+};
+use uefi::proto::media::fs::SimpleFileSystem;
 use uefi::{CString16, Handle};
 
 /// Opens a protocol without exclusivity, like `HandleProtocol()`, so firmware
@@ -76,7 +78,11 @@ impl Volume {
     }
 
     pub fn exists(&mut self, path: &str) -> bool {
-        path16(path).is_some_and(|p| self.root.open(&p, FileMode::Read, FileAttribute::empty()).is_ok())
+        path16(path).is_some_and(|p| {
+            self.root
+                .open(&p, FileMode::Read, FileAttribute::empty())
+                .is_ok()
+        })
     }
 
     pub fn file_size(&mut self, path: &str) -> Option<u64> {
@@ -136,9 +142,15 @@ impl Volume {
     }
 
     pub fn list(&mut self, path: &str) -> Vec<DirEntry> {
-        let Some(p) = path16(path) else { return Vec::new() };
+        let Some(p) = path16(path) else {
+            return Vec::new();
+        };
         let dir = if path == "\\" || path.is_empty() {
-            self.root.open(&CString16::try_from(".").unwrap(), FileMode::Read, FileAttribute::empty())
+            self.root.open(
+                &CString16::try_from(".").unwrap(),
+                FileMode::Read,
+                FileAttribute::empty(),
+            )
         } else {
             self.root.open(&p, FileMode::Read, FileAttribute::empty())
         };

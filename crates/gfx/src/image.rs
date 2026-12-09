@@ -60,7 +60,8 @@ impl Image {
         }
         let mut buf = vec![0u8; header.required_bytes_rgba8bpc()];
         let mut data = minipng::decode_png(bytes, &mut buf).map_err(|_| DecodeError::Malformed)?;
-        data.convert_to_rgba8bpc().map_err(|_| DecodeError::Malformed)?;
+        data.convert_to_rgba8bpc()
+            .map_err(|_| DecodeError::Malformed)?;
         Ok(Self::from_rgba(data.width(), data.height(), data.pixels()))
     }
 
@@ -240,8 +241,14 @@ mod png_tests {
 
     #[test]
     fn rejects_garbage_and_oversized() {
-        assert_eq!(Image::decode_png(b"not a png").unwrap_err(), DecodeError::Malformed);
+        assert_eq!(
+            Image::decode_png(b"not a png").unwrap_err(),
+            DecodeError::Malformed
+        );
         let png = include_bytes!("../tests/fixtures/rgba-3x2.png");
-        assert_eq!(Image::decode_png_limited(png, 2).unwrap_err(), DecodeError::TooLarge);
+        assert_eq!(
+            Image::decode_png_limited(png, 2).unwrap_err(),
+            DecodeError::TooLarge
+        );
     }
 }

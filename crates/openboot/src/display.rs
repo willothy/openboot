@@ -1,7 +1,9 @@
 use openboot_gfx::{Canvas, Rect};
-use uefi::boot::{self, ScopedProtocol};
-use uefi::proto::console::gop::{BltOp, BltPixel, BltRegion, EdidActive, EdidDiscovered, GraphicsOutput, PixelFormat};
 use uefi::Handle;
+use uefi::boot::{self, ScopedProtocol};
+use uefi::proto::console::gop::{
+    BltOp, BltPixel, BltRegion, EdidActive, EdidDiscovered, GraphicsOutput, PixelFormat,
+};
 
 use crate::config::Resolution;
 use crate::fs::open_shared;
@@ -52,14 +54,21 @@ impl Display {
         };
         if let Some(m) = pick
             && m.info().resolution() != current
-                && let Err(e) = gop.set_mode(m) {
-                    log::warn!("set_mode {:?}: {:?}", m.info().resolution(), e.status());
-                }
+            && let Err(e) = gop.set_mode(m)
+        {
+            log::warn!("set_mode {:?}: {:?}", m.info().resolution(), e.status());
+        }
         let info = gop.current_mode_info();
         let (width, height) = info.resolution();
-        let mode = gop.modes().position(|m| m.info().resolution() == (width, height)).unwrap_or(0) as u32;
+        let mode = gop
+            .modes()
+            .position(|m| m.info().resolution() == (width, height))
+            .unwrap_or(0) as u32;
         let direct = info.pixel_format() == PixelFormat::Bgr;
-        log::info!("display {width}x{height}, {}", if direct { "direct framebuffer" } else { "blt" });
+        log::info!(
+            "display {width}x{height}, {}",
+            if direct { "direct framebuffer" } else { "blt" }
+        );
         Some(Self {
             gop,
             mode,
@@ -89,7 +98,11 @@ impl Display {
         if self.direct {
             let mut fb = self.gop.frame_buffer();
             let base = fb.as_mut_ptr().cast::<u32>();
-            for r in rects.iter().map(|r| r.intersect(&bounds)).filter(|r| !r.is_empty()) {
+            for r in rects
+                .iter()
+                .map(|r| r.intersect(&bounds))
+                .filter(|r| !r.is_empty())
+            {
                 for y in r.y..r.bottom() {
                     let src = &canvas.row(y as usize)[r.x as usize..r.right() as usize];
                     // SAFETY: `r` lies within the mode's resolution, so each row segment
@@ -105,9 +118,16 @@ impl Display {
         // SAFETY: `BltPixel` is four `u8`s laid out as B, G, R, reserved, which is
         // exactly the little-endian layout of our `0x00RRGGBB` pixels.
         let pixels = unsafe {
-            core::slice::from_raw_parts(canvas.pixels().as_ptr().cast::<BltPixel>(), canvas.pixels().len())
+            core::slice::from_raw_parts(
+                canvas.pixels().as_ptr().cast::<BltPixel>(),
+                canvas.pixels().len(),
+            )
         };
-        for r in rects.iter().map(|r| r.intersect(&bounds)).filter(|r| !r.is_empty()) {
+        for r in rects
+            .iter()
+            .map(|r| r.intersect(&bounds))
+            .filter(|r| !r.is_empty())
+        {
             let _ = self.gop.blt(BltOp::BufferToVideo {
                 buffer: pixels,
                 src: BltRegion::SubRectangle {
@@ -126,7 +146,11 @@ fn native_resolution(handle: Handle) -> Option<(usize, usize)> {
     let edid = open_shared::<EdidActive>(handle)
         .ok()
         .and_then(|e| e.edid().map(<[u8]>::to_vec))
-        .or_else(|| open_shared::<EdidDiscovered>(handle).ok().and_then(|e| e.edid().map(<[u8]>::to_vec)))?;
+        .or_else(|| {
+            open_shared::<EdidDiscovered>(handle)
+                .ok()
+                .and_then(|e| e.edid().map(<[u8]>::to_vec))
+        })?;
     parse_edid(&edid)
 }
 

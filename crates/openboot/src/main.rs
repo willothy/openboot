@@ -55,7 +55,12 @@ fn main() -> Status {
     bli::init(&clock, &origin);
 
     let sb = secureboot::state();
-    log::info!("secure boot: {}{}{}", if sb.enabled { "enabled" } else { "disabled" }, if sb.setup_mode { ", setup mode" } else { "" }, if sb.shim { ", started by shim" } else { "" });
+    log::info!(
+        "secure boot: {}{}{}",
+        if sb.enabled { "enabled" } else { "disabled" },
+        if sb.setup_mode { ", setup mode" } else { "" },
+        if sb.shim { ", started by shim" } else { "" }
+    );
     let (mut cfg, cfg_error) = load_config(&origin);
     let requests = bli::requests();
     if let Some(t) = requests.timeout_oneshot.or(requests.timeout) {
@@ -70,7 +75,14 @@ fn main() -> Status {
     bli::set_entries(found.entries.iter().map(|e| e.id.as_str()));
     let groups = scan::group(&found.entries);
     let (default, pinned) = default_index(&cfg, &requests, &found);
-    let default = if pinned { default } else { groups.iter().find(|g| g.contains(&default)).map_or(default, |g| g[0]) };
+    let default = if pinned {
+        default
+    } else {
+        groups
+            .iter()
+            .find(|g| g.contains(&default))
+            .map_or(default, |g| g[0])
+    };
     log::info!("{} entries, default {default}", found.entries.len());
 
     if cfg.timeout < 0 && !found.entries.is_empty() && input::poll().is_none() {
@@ -98,7 +110,10 @@ fn main() -> Status {
 
 fn load_config(origin: &Origin) -> (Config, Option<String>) {
     let path = fs::join(origin.dir(), "openboot.toml");
-    match fs::Volume::open(origin.device).ok().and_then(|mut v| v.read_string(&path, 64 * 1024)) {
+    match fs::Volume::open(origin.device)
+        .ok()
+        .and_then(|mut v| v.read_string(&path, 64 * 1024))
+    {
         Some(text) => Config::parse(&text),
         None => {
             log::info!("no {path}; using defaults");
@@ -134,7 +149,8 @@ fn default_index(cfg: &Config, requests: &bli::Requests, found: &Found) -> (usiz
         DefaultEntry::Name(n) => {
             let n = n.to_ascii_lowercase();
             entries.iter().position(|e| {
-                e.title.to_ascii_lowercase().contains(&n) || e.path.to_ascii_lowercase().contains(&n)
+                e.title.to_ascii_lowercase().contains(&n)
+                    || e.path.to_ascii_lowercase().contains(&n)
             })
         }
     };
@@ -145,13 +161,21 @@ fn ui_entry(found: &Found, group: &[usize], art: &mut Art) -> ui::Entry {
     let e = &found.entries[group[0]];
     let label = |m: &BootEntry| {
         let v = m.version.clone().unwrap_or_else(|| m.subtitle.clone());
-        if m.title == e.title { v } else { format!("{} · {v}", m.title) }
+        if m.title == e.title {
+            v
+        } else {
+            format!("{} · {v}", m.title)
+        }
     };
     ui::Entry {
         title: e.title.clone(),
         subtitle: e.subtitle.clone(),
         icon: catalog::icon(&e.os, &e.title),
-        versions: if group.len() > 1 { group.iter().map(|&i| label(&found.entries[i])).collect() } else { Vec::new() },
+        versions: if group.len() > 1 {
+            group.iter().map(|&i| label(&found.entries[i])).collect()
+        } else {
+            Vec::new()
+        },
         image: art.entry(e),
     }
 }
@@ -168,9 +192,15 @@ fn write_log(origin: &Origin) {
     use uefi::proto::media::file::{File, FileAttribute, FileMode};
     use uefi::proto::media::fs::SimpleFileSystem;
     let path = fs::join(origin.dir(), "openboot.log");
-    let Ok(mut sfs) = fs::open_shared::<SimpleFileSystem>(origin.device) else { return };
-    let Ok(mut root) = sfs.open_volume() else { return };
-    let Ok(name) = uefi::CString16::try_from(path.as_str()) else { return };
+    let Ok(mut sfs) = fs::open_shared::<SimpleFileSystem>(origin.device) else {
+        return;
+    };
+    let Ok(mut root) = sfs.open_volume() else {
+        return;
+    };
+    let Ok(name) = uefi::CString16::try_from(path.as_str()) else {
+        return;
+    };
     if let Ok(f) = root.open(&name, FileMode::Read, FileAttribute::empty()) {
         let _ = f.delete();
     }
@@ -198,7 +228,13 @@ fn boot_now(found: &Found, i: usize, cfg: &Config, origin: &Origin, clock: &Cloc
     }
 }
 
-fn text_fallback(found: &Found, default: usize, cfg: &Config, origin: &Origin, clock: &Clock) -> Status {
+fn text_fallback(
+    found: &Found,
+    default: usize,
+    cfg: &Config,
+    origin: &Origin,
+    clock: &Clock,
+) -> Status {
     if found.entries.is_empty() {
         log::error!("no boot entries found");
         boot::stall(Duration::from_secs(10));
@@ -228,11 +264,22 @@ struct App {
 }
 
 impl App {
-    fn new(display: Display, clock: Clock, found: &Found, groups: &[Vec<usize>], default: usize, cfg: &Config, origin: &Origin) -> Self {
+    fn new(
+        display: Display,
+        clock: Clock,
+        found: &Found,
+        groups: &[Vec<usize>],
+        default: usize,
+        cfg: &Config,
+        origin: &Origin,
+    ) -> Self {
         let (w, h) = display.size();
         let typo = Typography::new(REGULAR, SEMIBOLD).expect("bundled fonts are valid");
         let mut art = Art::new(origin, &cfg.display.icons);
-        let mut entries: Vec<ui::Entry> = groups.iter().map(|g| ui_entry(found, g, &mut art)).collect();
+        let mut entries: Vec<ui::Entry> = groups
+            .iter()
+            .map(|g| ui_entry(found, g, &mut art))
+            .collect();
         let (default, default_version) = groups
             .iter()
             .enumerate()
@@ -250,10 +297,19 @@ impl App {
         tools.push(Tool::Shutdown);
 
         let mut theme = ui::Theme::default();
-        if let Some(c) = cfg.display.accent.as_deref().and_then(openboot_gfx::color::parse_hex) {
+        if let Some(c) = cfg
+            .display
+            .accent
+            .as_deref()
+            .and_then(openboot_gfx::color::parse_hex)
+        {
             theme.accent = c;
         }
-        theme.wallpaper = cfg.display.background.as_deref().and_then(|p| art.background(p));
+        theme.wallpaper = cfg
+            .display
+            .background
+            .as_deref()
+            .and_then(|p| art.background(p));
         theme.wallpaper_dim = (cfg.display.background_dim.clamp(0.0, 1.0) * 255.0) as u32;
         let ui_cfg = ui::Config {
             timeout: (cfg.timeout > 0).then_some(cfg.timeout as f32),
@@ -268,7 +324,10 @@ impl App {
         let t0 = clock.micros();
         let tools = tools
             .into_iter()
-            .map(|tool| ui::ToolButton { tool, image: art.tool(tool) })
+            .map(|tool| ui::ToolButton {
+                tool,
+                image: art.tool(tool),
+            })
             .collect();
         let mut ui = Ui::new(w, h, typo, entries, tools, ui_cfg, clock.now());
         log::info!("ui ready in {} ms", (clock.micros() - t0) / 1000);
@@ -345,7 +404,9 @@ impl App {
         log::info!("booting {} ({})", e.title, e.path);
         self.ui.begin_boot(tile);
         let loaded = {
-            let App { display, ui, clock, .. } = self;
+            let App {
+                display, ui, clock, ..
+            } = self;
             launch::load(e.device, &e.path, e.options.as_deref(), |p| {
                 ui.set_progress(p);
                 ui.update(clock.now());
@@ -357,7 +418,8 @@ impl App {
             Ok(l) => l,
             Err(err) => {
                 log::error!("{}: {err}", e.title);
-                self.ui.abort_boot(format!("Couldn't load {}: {err}", e.title));
+                self.ui
+                    .abort_boot(format!("Couldn't load {}: {err}", e.title));
                 return;
             }
         };

@@ -24,7 +24,7 @@
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{exit, Command};
+use std::process::{Command, exit};
 
 struct Opts {
     release: bool,
@@ -44,7 +44,9 @@ struct Opts {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: cargo xtask <build|esp|disk|run> [--release] [--arch x86_64|aarch64] [--demo] [--kernel PATH] [--initrd PATH] [--cmdline STR] [--disk] [--fresh] [--secure-boot] [--shim] [--res WxH|max] [--headless] [--monitor SOCKET]");
+    eprintln!(
+        "usage: cargo xtask <build|esp|disk|run> [--release] [--arch x86_64|aarch64] [--demo] [--kernel PATH] [--initrd PATH] [--cmdline STR] [--disk] [--fresh] [--secure-boot] [--shim] [--res WxH|max] [--headless] [--monitor SOCKET]"
+    );
     exit(2)
 }
 
@@ -89,7 +91,10 @@ fn parse(args: &[String]) -> Opts {
                     None
                 } else {
                     let (w, h) = v.split_once('x').unwrap_or_else(|| usage());
-                    Some((w.parse().unwrap_or_else(|_| usage()), h.parse().unwrap_or_else(|_| usage())))
+                    Some((
+                        w.parse().unwrap_or_else(|_| usage()),
+                        h.parse().unwrap_or_else(|_| usage()),
+                    ))
                 };
             }
             _ => usage(),
@@ -102,7 +107,10 @@ fn parse(args: &[String]) -> Opts {
 }
 
 fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .to_path_buf()
 }
 
 fn run(cmd: &mut Command) {
@@ -122,7 +130,8 @@ fn efi_suffix(arch: &str) -> &'static str {
 fn build(o: &Opts, debugcon: bool) -> PathBuf {
     let target = format!("{}-unknown-uefi", o.arch);
     let mut cmd = Command::new(env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
-    cmd.current_dir(root()).args(["build", "-p", "openboot", "--target", &target]);
+    cmd.current_dir(root())
+        .args(["build", "-p", "openboot", "--target", &target]);
     if o.release {
         cmd.arg("--release");
     }
@@ -152,7 +161,10 @@ fn demo_generations(esp: &Path) {
         };
         entry(&format!("nixos-generation-{g}"), "NixOS");
         if g == 41 {
-            entry(&format!("nixos-generation-{g}-specialisation-gaming"), "NixOS (gaming)");
+            entry(
+                &format!("nixos-generation-{g}-specialisation-gaming"),
+                "NixOS (gaming)",
+            );
         }
     }
 }
@@ -218,7 +230,9 @@ fn esp(o: &Opts, debugcon: bool) -> PathBuf {
         if o.secure_boot {
             sign(&esp.join("vmlinuz-demo"), loader_key);
         }
-        let mut entry = String::from("title Linux (xtask)\nversion demo\nsort-key linux\nlinux /vmlinuz-demo\n");
+        let mut entry = String::from(
+            "title Linux (xtask)\nversion demo\nsort-key linux\nlinux /vmlinuz-demo\n",
+        );
         if let Some(i) = &o.initrd {
             copy(i, &esp.join("initrd-demo.img"));
             entry.push_str("initrd /initrd-demo.img\n");
@@ -256,11 +270,16 @@ const OWNER: &str = "6f9a3b0e-7d2c-4e1a-9b58-1c0d4e7a2f63";
 /// Returns (key, certificate) for a test signing key, creating it if needed.
 fn key(k: Key) -> (PathBuf, PathBuf) {
     let dir = root().join("target/sb");
-    let (key, crt) = (dir.join(format!("{}.key", k.name())), dir.join(format!("{}.crt", k.name())));
+    let (key, crt) = (
+        dir.join(format!("{}.key", k.name())),
+        dir.join(format!("{}.crt", k.name())),
+    );
     if !key.exists() || !crt.exists() {
         fs::create_dir_all(&dir).unwrap();
         run(Command::new("openssl")
-            .args(["req", "-new", "-x509", "-newkey", "rsa:2048", "-nodes", "-sha256", "-days", "3650"])
+            .args([
+                "req", "-new", "-x509", "-newkey", "rsa:2048", "-nodes", "-sha256", "-days", "3650",
+            ])
             .args(["-subj", &format!("/CN=openboot test {}/", k.name())])
             .arg("-keyout")
             .arg(&key)
@@ -322,17 +341,40 @@ fn disk(esp: &Path, arch: &str) -> PathBuf {
     let esp_mib = (dir_size(esp) / MIB + 64).max(100);
     let total = (esp_mib + 2) * MIB;
     let _ = fs::remove_file(&img);
-    fs::File::create(&img).and_then(|f| f.set_len(total)).unwrap_or_else(|e| {
-        eprintln!("create {}: {e}", img.display());
-        exit(1)
-    });
+    fs::File::create(&img)
+        .and_then(|f| f.set_len(total))
+        .unwrap_or_else(|e| {
+            eprintln!("create {}: {e}", img.display());
+            exit(1)
+        });
     let img_s = img.display().to_string();
-    run(Command::new("sgdisk").args(["-o", "-n", &format!("1:2048:+{esp_mib}M"), "-t", "1:ef00", "-c", "1:EFI system partition", &img_s]));
+    run(Command::new("sgdisk").args([
+        "-o",
+        "-n",
+        &format!("1:2048:+{esp_mib}M"),
+        "-t",
+        "1:ef00",
+        "-c",
+        "1:EFI system partition",
+        &img_s,
+    ]));
     let offset = 2048 * 512;
-    run(Command::new("mkfs.vfat").args(["-F", "32", "-n", "ESP", "--offset", "2048", &img_s, &(esp_mib * 1024).to_string()]));
+    run(Command::new("mkfs.vfat").args([
+        "-F",
+        "32",
+        "-n",
+        "ESP",
+        "--offset",
+        "2048",
+        &img_s,
+        &(esp_mib * 1024).to_string(),
+    ]));
     let target = format!("{img_s}@@{offset}");
     for entry in fs::read_dir(esp).unwrap().flatten() {
-        run(Command::new("mcopy").args(["-s", "-Q", "-i", &target]).arg(entry.path()).arg("::/"));
+        run(Command::new("mcopy")
+            .args(["-s", "-Q", "-i", &target])
+            .arg(entry.path())
+            .arg("::/"));
     }
     println!("disk image at {}", img.display());
     img
@@ -348,13 +390,29 @@ fn firmware(arch: &str) -> (PathBuf, PathBuf) {
     }
     let (names, defaults): (&[(&str, &str)], &[&str]) = if arch == "aarch64" {
         (
-            &[("AAVMF_CODE.fd", "AAVMF_VARS.fd"), ("QEMU_EFI-pflash.raw", "vars-template-pflash.raw")],
-            &["/usr/share/AAVMF", "/usr/share/edk2/aarch64", "/usr/share/qemu-efi-aarch64"],
+            &[
+                ("AAVMF_CODE.fd", "AAVMF_VARS.fd"),
+                ("QEMU_EFI-pflash.raw", "vars-template-pflash.raw"),
+            ],
+            &[
+                "/usr/share/AAVMF",
+                "/usr/share/edk2/aarch64",
+                "/usr/share/qemu-efi-aarch64",
+            ],
         )
     } else {
         (
-            &[("OVMF_CODE.fd", "OVMF_VARS.fd"), ("OVMF_CODE_4M.fd", "OVMF_VARS_4M.fd"), ("OVMF_CODE.4m.fd", "OVMF_VARS.4m.fd")],
-            &["/usr/share/OVMF", "/usr/share/edk2/x64", "/usr/share/edk2-ovmf/x64", "/usr/share/edk2/ovmf"],
+            &[
+                ("OVMF_CODE.fd", "OVMF_VARS.fd"),
+                ("OVMF_CODE_4M.fd", "OVMF_VARS_4M.fd"),
+                ("OVMF_CODE.4m.fd", "OVMF_VARS.4m.fd"),
+            ],
+            &[
+                "/usr/share/OVMF",
+                "/usr/share/edk2/x64",
+                "/usr/share/edk2-ovmf/x64",
+                "/usr/share/edk2/ovmf",
+            ],
         )
     };
     dirs.extend(defaults.iter().map(PathBuf::from));
@@ -375,7 +433,9 @@ fn qemu(o: &Opts) {
         match (env::var("OVMF_SB_CODE"), env::var("OVMF_SB_VARS")) {
             (Ok(c), Ok(v)) => (PathBuf::from(c), PathBuf::from(v)),
             _ => {
-                eprintln!("--secure-boot needs $OVMF_SB_CODE and $OVMF_SB_VARS (`nix develop` sets them)");
+                eprintln!(
+                    "--secure-boot needs $OVMF_SB_CODE and $OVMF_SB_VARS (`nix develop` sets them)"
+                );
                 exit(1)
             }
         }
@@ -385,7 +445,13 @@ fn qemu(o: &Opts) {
     let vars = root().join("target").join(format!(
         "vars-{}{}.fd",
         o.arch,
-        if o.shim { "-shim" } else if o.secure_boot { "-sb" } else { "" }
+        if o.shim {
+            "-shim"
+        } else if o.secure_boot {
+            "-sb"
+        } else {
+            ""
+        }
     ));
     if o.fresh || (o.secure_boot && !vars.exists()) {
         let _ = fs::remove_file(&vars);
@@ -403,10 +469,26 @@ fn qemu(o: &Opts) {
 
     let mut cmd = Command::new(format!("qemu-system-{}", o.arch));
     if o.arch == "aarch64" {
-        cmd.args(["-machine", "virt", "-cpu", "max", "-device", "ramfb", "-device", "qemu-xhci", "-device", "usb-kbd"]);
+        cmd.args([
+            "-machine",
+            "virt",
+            "-cpu",
+            "max",
+            "-device",
+            "ramfb",
+            "-device",
+            "qemu-xhci",
+            "-device",
+            "usb-kbd",
+        ]);
     } else {
         if o.secure_boot {
-            cmd.args(["-machine", "q35,smm=on", "-global", "driver=cfi.pflash01,property=secure,value=on"]);
+            cmd.args([
+                "-machine",
+                "q35,smm=on",
+                "-global",
+                "driver=cfi.pflash01,property=secure,value=on",
+            ]);
         } else {
             cmd.args(["-machine", "q35"]);
         }
@@ -414,19 +496,41 @@ fn qemu(o: &Opts) {
             cmd.args(["-enable-kvm", "-cpu", "host"]);
         }
         let (w, h) = o.res.unwrap_or((3840, 2160));
-        cmd.args(["-vga", "none", "-device", &format!("VGA,xres={w},yres={h},vgamem_mb=64")]);
-        cmd.args(["-debugcon", &format!("file:{}", root().join("target/debugcon.log").display())]);
+        cmd.args([
+            "-vga",
+            "none",
+            "-device",
+            &format!("VGA,xres={w},yres={h},vgamem_mb=64"),
+        ]);
+        cmd.args([
+            "-debugcon",
+            &format!("file:{}", root().join("target/debugcon.log").display()),
+        ]);
         cmd.args(["-global", "isa-debugcon.iobase=0xe9"]);
     }
-    cmd.args(["-m", "1024", "-smp", "2", "-net", "none", "-serial", "stdio"])
-        .args(["-drive", &format!("if=pflash,format=raw,readonly=on,file={}", code.display())])
-        .args(["-drive", &format!("if=pflash,format=raw,file={}", vars.display())]);
+    cmd.args([
+        "-m", "1024", "-smp", "2", "-net", "none", "-serial", "stdio",
+    ])
+    .args([
+        "-drive",
+        &format!("if=pflash,format=raw,readonly=on,file={}", code.display()),
+    ])
+    .args([
+        "-drive",
+        &format!("if=pflash,format=raw,file={}", vars.display()),
+    ]);
     if o.disk {
         let img = disk(&esp, &o.arch);
-        cmd.args(["-drive", &format!("if=none,id=boot,format=raw,file={}", img.display())])
-            .args(["-device", "virtio-blk-pci,drive=boot,bootindex=0"]);
+        cmd.args([
+            "-drive",
+            &format!("if=none,id=boot,format=raw,file={}", img.display()),
+        ])
+        .args(["-device", "virtio-blk-pci,drive=boot,bootindex=0"]);
     } else {
-        cmd.args(["-drive", &format!("format=raw,file=fat:rw:{}", esp.display())]);
+        cmd.args([
+            "-drive",
+            &format!("format=raw,file=fat:rw:{}", esp.display()),
+        ]);
     }
     if o.headless {
         cmd.args(["-display", "none"]);
@@ -434,8 +538,15 @@ fn qemu(o: &Opts) {
     if let Some(m) = &o.monitor {
         cmd.args(["-monitor", &format!("unix:{},server,nowait", m.display())]);
     }
-    let shown: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
-    eprintln!("+ {} {}", cmd.get_program().to_string_lossy(), shown.join(" "));
+    let shown: Vec<String> = cmd
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    eprintln!(
+        "+ {} {}",
+        cmd.get_program().to_string_lossy(),
+        shown.join(" ")
+    );
     exec(cmd);
 }
 
@@ -456,7 +567,9 @@ fn exec(mut cmd: Command) -> ! {
 
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
-    let Some((cmd, rest)) = args.split_first() else { usage() };
+    let Some((cmd, rest)) = args.split_first() else {
+        usage()
+    };
     let o = parse(rest);
     match cmd.as_str() {
         "build" => {

@@ -71,7 +71,9 @@ impl Typography {
     }
 
     fn kern(&self, w: Weight, size: u16, a: char, b: char) -> f32 {
-        self.font(w).horizontal_kern(a, b, size as f32).unwrap_or(0.0)
+        self.font(w)
+            .horizontal_kern(a, b, size as f32)
+            .unwrap_or(0.0)
     }
 
     /// Ascent above the baseline for this size, in pixels.
@@ -138,7 +140,13 @@ impl Typography {
     }
 
     /// Shortens `s` with an ellipsis until it fits in `max_width`.
-    pub fn ellipsize(&mut self, w: Weight, size: u16, s: &str, max_width: i32) -> alloc::string::String {
+    pub fn ellipsize(
+        &mut self,
+        w: Weight,
+        size: u16,
+        s: &str,
+        max_width: i32,
+    ) -> alloc::string::String {
         use alloc::string::String;
         if self.measure(w, size, s).width <= max_width {
             return String::from(s);

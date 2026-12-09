@@ -47,7 +47,11 @@ fn parse(args: impl Iterator<Item = String>) -> Opts {
         efi: PathBuf::new(),
         config: None,
         extra_files: None,
-        arch: String::from(if cfg!(target_arch = "aarch64") { "aa64" } else { "x64" }),
+        arch: String::from(if cfg!(target_arch = "aarch64") {
+            "aa64"
+        } else {
+            "x64"
+        }),
         sign: None,
         entries: false,
         limit: None,
@@ -96,7 +100,10 @@ fn main() {
 
 fn run(o: &Opts) -> io::Result<()> {
     if !o.esp.join("EFI").is_dir() && !o.esp.is_dir() {
-        return Err(io::Error::other(format!("{} is not a mounted EFI system partition", o.esp.display())));
+        return Err(io::Error::other(format!(
+            "{} is not a mounted EFI system partition",
+            o.esp.display()
+        )));
     }
     let loader = format!("EFI/openboot/openboot{}.efi", o.arch);
     install_binary(o, &o.efi, &o.esp.join(&loader))?;
@@ -107,14 +114,20 @@ fn run(o: &Opts) -> io::Result<()> {
         install_support_files(o, &o.esp.join("EFI/BOOT"))?;
     }
     if o.entries {
-        let mut gens: Vec<Generation> = o.generations.iter().filter_map(|p| Generation::from_link(p)).collect();
+        let mut gens: Vec<Generation> = o
+            .generations
+            .iter()
+            .filter_map(|p| Generation::from_link(p))
+            .collect();
         gens.sort_by_key(|g| g.number);
         if let Some(limit) = o.limit {
             let skip = gens.len().saturating_sub(limit);
             gens.drain(..skip);
         }
         if gens.is_empty() {
-            return Err(io::Error::other("no bootable generations found; refusing to remove existing entries"));
+            return Err(io::Error::other(
+                "no bootable generations found; refusing to remove existing entries",
+            ));
         }
         entries::install(o, &gens)?;
     }
@@ -191,7 +204,10 @@ pub fn sign(key: &Path, cert: &Path, file: &Path) -> io::Result<()> {
         .arg(file)
         .status()?;
     if !status.success() {
-        return Err(io::Error::other(format!("sbsign failed for {}", file.display())));
+        return Err(io::Error::other(format!(
+            "sbsign failed for {}",
+            file.display()
+        )));
     }
     fs::rename(&signed, file)
 }

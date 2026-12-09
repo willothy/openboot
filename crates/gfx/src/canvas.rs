@@ -101,7 +101,8 @@ impl Canvas {
         let w = self.width as usize;
         for y in r.y..r.bottom() {
             let off = y as usize * w + r.x as usize;
-            self.pixels[off..off + r.w as usize].copy_from_slice(&src.pixels[off..off + r.w as usize]);
+            self.pixels[off..off + r.w as usize]
+                .copy_from_slice(&src.pixels[off..off + r.w as usize]);
         }
     }
 
@@ -124,7 +125,15 @@ impl Canvas {
     }
 
     /// Draws `mask` filled with a vertical gradient from `top` to `bottom`.
-    pub fn draw_mask_vgradient(&mut self, mask: &Mask, x: i32, y: i32, top: u32, bottom: u32, alpha: u32) {
+    pub fn draw_mask_vgradient(
+        &mut self,
+        mask: &Mask,
+        x: i32,
+        y: i32,
+        top: u32,
+        bottom: u32,
+        alpha: u32,
+    ) {
         let h = mask.height.max(1) as u32;
         self.draw_coverage(&mask.data, mask.width, mask.height, x, y, alpha, |row| {
             crate::color::lerp(top, bottom, (row as u32 * 255) / h)
@@ -163,7 +172,11 @@ impl Canvas {
                 if c == 0 {
                     continue;
                 }
-                let a = if alpha >= 255 { c as u32 } else { mul8(c as u32, alpha) };
+                let a = if alpha >= 255 {
+                    c as u32
+                } else {
+                    mul8(c as u32, alpha)
+                };
                 *p = if a >= 255 { color } else { blend(*p, color, a) };
             }
         }
@@ -183,7 +196,9 @@ impl Canvas {
         for dy in dst.y..dst.bottom() {
             let sy = (dy - y) as usize;
             let src = &img.pixels[sy * img.width as usize..][..img.width as usize];
-            let mrow = mask.map(|m| &m.data[sy.min(m.height as usize - 1) * m.width as usize..][..m.width as usize]);
+            let mrow = mask.map(|m| {
+                &m.data[sy.min(m.height as usize - 1) * m.width as usize..][..m.width as usize]
+            });
             let out = &mut self.pixels[dy as usize * w..][..w];
             for dx in dst.x..dst.right() {
                 let sx = (dx - x) as usize;

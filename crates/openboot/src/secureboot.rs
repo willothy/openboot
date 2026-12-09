@@ -17,7 +17,7 @@ use uefi::proto::device_path::DevicePath;
 use uefi::proto::shim::ShimLock;
 use uefi::proto::unsafe_protocol;
 use uefi::runtime::{self, VariableVendor};
-use uefi::{cstr16, CStr16, Handle, Status};
+use uefi::{CStr16, Handle, Status, cstr16};
 
 use crate::fs::open_shared;
 
@@ -65,7 +65,13 @@ struct SecurityArch {
     file_authentication_state: Auth1,
 }
 
-type Auth2 = unsafe extern "efiapi" fn(*const Security2Arch, *const c_void, *mut c_void, usize, u8) -> Status;
+type Auth2 = unsafe extern "efiapi" fn(
+    *const Security2Arch,
+    *const c_void,
+    *mut c_void,
+    usize,
+    u8,
+) -> Status;
 type Auth1 = unsafe extern "efiapi" fn(*const SecurityArch, u32, *const c_void) -> Status;
 
 struct Override {
@@ -101,7 +107,9 @@ unsafe extern "efiapi" fn auth2_hook(
     boot_policy: u8,
 ) -> Status {
     let o = ovr();
-    let Some(orig) = o.auth2 else { return Status::SECURITY_VIOLATION };
+    let Some(orig) = o.auth2 else {
+        return Status::SECURITY_VIOLATION;
+    };
     // SAFETY: forwarding the firmware's own arguments to its original handler.
     let status = unsafe { orig(this, path, buffer, size, boot_policy) };
     if status.is_success() {
@@ -114,9 +122,15 @@ unsafe extern "efiapi" fn auth2_hook(
     status
 }
 
-unsafe extern "efiapi" fn auth1_hook(this: *const SecurityArch, auth_status: u32, file: *const c_void) -> Status {
+unsafe extern "efiapi" fn auth1_hook(
+    this: *const SecurityArch,
+    auth_status: u32,
+    file: *const c_void,
+) -> Status {
     let o = ovr();
-    let Some(orig) = o.auth1 else { return Status::SECURITY_VIOLATION };
+    let Some(orig) = o.auth1 else {
+        return Status::SECURITY_VIOLATION;
+    };
     // SAFETY: forwarding the firmware's own arguments to its original handler.
     let status = unsafe { orig(this, auth_status, file) };
     if status.is_success() || o.len == 0 {

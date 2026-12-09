@@ -6,25 +6,34 @@ use alloc::vec::Vec;
 
 use uefi::boot::{self, SearchType};
 
-use crate::fs::{join, Volume};
+use crate::fs::{Volume, join};
 use crate::launch::device_path;
-use crate::scan::{Origin, ARCH};
+use crate::scan::{ARCH, Origin};
 
 pub fn load(origin: &Origin) {
-    let Ok(mut vol) = Volume::open(origin.device) else { return };
+    let Ok(mut vol) = Volume::open(origin.device) else {
+        return;
+    };
     let mut started = 0;
-    for dir in [join(origin.dir(), "drivers"), join(origin.dir(), &format!("drivers_{ARCH}"))] {
+    for dir in [
+        join(origin.dir(), "drivers"),
+        join(origin.dir(), &format!("drivers_{ARCH}")),
+    ] {
         for f in vol.list(&dir) {
             if f.is_dir || !f.name.to_ascii_lowercase().ends_with(".efi") {
                 continue;
             }
             let path = join(&dir, &f.name);
-            let Some(data) = vol.read_all(&path, |_, _| {}) else { continue };
+            let Some(data) = vol.read_all(&path, |_, _| {}) else {
+                continue;
+            };
             let mut dp = Vec::new();
             if device_path(origin.device, &path, &mut dp).is_err() {
                 continue;
             }
-            let Ok(dp) = <&uefi::proto::device_path::DevicePath>::try_from(dp.as_slice()) else { continue };
+            let Ok(dp) = <&uefi::proto::device_path::DevicePath>::try_from(dp.as_slice()) else {
+                continue;
+            };
             let image = crate::secureboot::load_image(&data, dp);
             match image.and_then(boot::start_image) {
                 Ok(()) => {
@@ -41,7 +50,9 @@ pub fn load(origin: &Origin) {
 }
 
 fn connect_all() {
-    let Ok(handles) = boot::locate_handle_buffer(SearchType::AllHandles) else { return };
+    let Ok(handles) = boot::locate_handle_buffer(SearchType::AllHandles) else {
+        return;
+    };
     for &h in handles.iter() {
         let _ = boot::connect_controller(h, &[], None, true);
     }

@@ -44,7 +44,10 @@ impl Clock {
             (b.wrapping_sub(a) * 50).max(1)
         });
         log::debug!("clock: {} MHz", hz / 1_000_000);
-        Self { start: counter(), hz }
+        Self {
+            start: counter(),
+            hz,
+        }
     }
 
     pub fn micros(&self) -> u64 {

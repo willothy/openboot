@@ -122,7 +122,13 @@ impl Default for Display {
 impl Default for Scan {
     fn default() -> Self {
         Self {
-            sources: vec![Source::Bls, Source::Uki, Source::Loaders, Source::Kernels, Source::Fallback],
+            sources: vec![
+                Source::Bls,
+                Source::Uki,
+                Source::Loaders,
+                Source::Kernels,
+                Source::Fallback,
+            ],
             drivers: true,
             hide: Vec::new(),
         }
@@ -152,7 +158,12 @@ impl Config {
             "keep" => Resolution::Keep,
             s => s
                 .split_once(['x', 'X'])
-                .and_then(|(w, h)| Some(Resolution::Exact(w.trim().parse().ok()?, h.trim().parse().ok()?)))
+                .and_then(|(w, h)| {
+                    Some(Resolution::Exact(
+                        w.trim().parse().ok()?,
+                        h.trim().parse().ok()?,
+                    ))
+                })
                 .unwrap_or(Resolution::Max),
         }
     }

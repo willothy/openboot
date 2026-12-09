@@ -13,7 +13,12 @@ fn main() {
     let mut out = String::from("pub static ICONS: &[(&str, &[u8])] = &[\n");
     for n in &names {
         let path = dir.join(n).canonicalize().unwrap();
-        writeln!(out, "    ({n:?}, include_bytes!({:?})),", path.display().to_string()).unwrap();
+        writeln!(
+            out,
+            "    ({n:?}, include_bytes!({:?})),",
+            path.display().to_string()
+        )
+        .unwrap();
     }
     out.push_str("];\n");
     let dest = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("builtin_icons.rs");

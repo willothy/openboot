@@ -13,7 +13,7 @@ use alloc::vec::Vec;
 use uefi::Handle;
 
 use crate::config::{Config, ManualEntry, Source};
-use crate::fs::{file_name, join, parent, Volume};
+use crate::fs::{Volume, file_name, join, parent};
 
 #[cfg(target_arch = "x86_64")]
 pub const ARCH: &str = "x64";
@@ -175,10 +175,18 @@ pub fn group(entries: &[BootEntry]) -> Vec<Vec<usize>> {
 /// longer title such as "NixOS (gaming)") after their base entry, then
 /// falls back to a descending natural sort.
 fn newer_first(a: &BootEntry, b: &BootEntry) -> core::cmp::Ordering {
-    let label = |e: &BootEntry| e.version.clone().unwrap_or_else(|| String::from(file_name(&e.path)));
+    let label = |e: &BootEntry| {
+        e.version
+            .clone()
+            .unwrap_or_else(|| String::from(file_name(&e.path)))
+    };
     let (la, lb) = (label(a), label(b));
     let first_number = |s: &str| -> u64 {
-        let digits: String = s.chars().skip_while(|c| !c.is_ascii_digit()).take_while(|c| c.is_ascii_digit()).collect();
+        let digits: String = s
+            .chars()
+            .skip_while(|c| !c.is_ascii_digit())
+            .take_while(|c| c.is_ascii_digit())
+            .collect();
         digits.parse().unwrap_or(0)
     };
     let special = |e: &BootEntry| contains_ci(&e.path, "specialisation");
@@ -199,9 +207,16 @@ fn manual(volumes: &mut [Volume], origin: &Origin, m: &ManualEntry) -> Option<(B
         return None;
     };
     let path = backslashes(&m.loader);
-    let mut opts: Vec<String> = m.initrd.iter().map(|i| format!("initrd={}", backslashes(i))).collect();
+    let mut opts: Vec<String> = m
+        .initrd
+        .iter()
+        .map(|i| format!("initrd={}", backslashes(i)))
+        .collect();
     opts.extend(m.options.clone());
-    let icon_path = m.icon.clone().filter(|i| i.to_ascii_lowercase().ends_with(".png"));
+    let icon_path = m
+        .icon
+        .clone()
+        .filter(|i| i.to_ascii_lowercase().ends_with(".png"));
     let os = match (&m.icon, &icon_path) {
         (Some(id), None) => id.clone(),
         _ => guess_os(&m.title),
@@ -238,7 +253,14 @@ impl VolumeScan<'_> {
     }
 
     /// Adds an entry unless it is openboot itself, returning it for further details.
-    fn push(&mut self, title: String, detail: &str, os: String, path: String, options: Option<String>) -> Option<&mut BootEntry> {
+    fn push(
+        &mut self,
+        title: String,
+        detail: &str,
+        os: String,
+        path: String,
+        options: Option<String>,
+    ) -> Option<&mut BootEntry> {
         if self.origin.is(self.vol.handle, &path) {
             return None;
         }
@@ -278,11 +300,17 @@ impl VolumeScan<'_> {
             if f.is_dir || !f.name.to_ascii_lowercase().ends_with(".conf") {
                 continue;
             }
-            let Some(text) = self.vol.read_string(&join(dir, &f.name), 16 * 1024) else { continue };
+            let Some(text) = self.vol.read_string(&join(dir, &f.name), 16 * 1024) else {
+                continue;
+            };
             let bls = Bls::parse(&text);
             let (path, mut opts) = match (&bls.linux, &bls.efi) {
                 (Some(linux), _) => {
-                    let mut o: Vec<String> = bls.initrd.iter().map(|i| format!("initrd={}", backslashes(i))).collect();
+                    let mut o: Vec<String> = bls
+                        .initrd
+                        .iter()
+                        .map(|i| format!("initrd={}", backslashes(i)))
+                        .collect();
                     o.extend(bls.options.clone());
                     (backslashes(linux), o)
                 }
@@ -294,7 +322,10 @@ impl VolumeScan<'_> {
                 continue;
             }
             self.kernels_claimed.push(path.to_ascii_lowercase());
-            let title = bls.title.clone().unwrap_or_else(|| f.name.trim_end_matches(".conf").to_string());
+            let title = bls
+                .title
+                .clone()
+                .unwrap_or_else(|| f.name.trim_end_matches(".conf").to_string());
             let (title, version) = match split_generation(&title) {
                 Some((t, g)) => (t, Some(g)),
                 None => (title, bls.version.clone()),
@@ -310,7 +341,16 @@ impl VolumeScan<'_> {
             };
             let opts = (!opts.is_empty()).then(|| core::mem::take(&mut opts).join(" "));
             let family = bls.sort_key.clone().unwrap_or_else(|| title.clone());
-            found.push(Found { title, detail, os, path, opts, id: f.name.to_ascii_lowercase(), family, version });
+            found.push(Found {
+                title,
+                detail,
+                os,
+                path,
+                opts,
+                id: f.name.to_ascii_lowercase(),
+                family,
+                version,
+            });
         }
         found.sort_by(|a, b| version_cmp(&b.detail, &a.detail));
         for f in found {
@@ -329,9 +369,16 @@ impl VolumeScan<'_> {
                 continue;
             }
             let path = join(dir, &f.name);
-            let osrel = pe_section(self.vol, &path, ".osrel").map(|b| OsRelease::parse(&String::from_utf8_lossy(&b)));
+            let osrel = pe_section(self.vol, &path, ".osrel")
+                .map(|b| OsRelease::parse(&String::from_utf8_lossy(&b)));
             let Some(r) = osrel else {
-                self.push(f.name.trim_end_matches(".efi").to_string(), "Unified kernel image", String::from("linux"), path, None);
+                self.push(
+                    f.name.trim_end_matches(".efi").to_string(),
+                    "Unified kernel image",
+                    String::from("linux"),
+                    path,
+                    None,
+                );
                 continue;
             };
             let mut title = r.pretty_name.or(r.name).unwrap_or_else(|| f.name.clone());
@@ -376,7 +423,13 @@ impl VolumeScan<'_> {
             if lower == "microsoft" {
                 let p = "\\EFI\\Microsoft\\Boot\\bootmgfw.efi";
                 if self.vol.exists(p)
-                    && let Some(e) = self.push(String::from("Windows"), "Windows Boot Manager", String::from("windows"), p.to_string(), None)
+                    && let Some(e) = self.push(
+                        String::from("Windows"),
+                        "Windows Boot Manager",
+                        String::from("windows"),
+                        p.to_string(),
+                        None,
+                    )
                 {
                     e.id = String::from("auto-windows");
                 }
@@ -389,9 +442,15 @@ impl VolumeScan<'_> {
                 .filter(|f| !f.is_dir && f.name.to_ascii_lowercase().ends_with(".efi"))
                 .map(|f| f.name)
                 .filter(|n| !is_helper(n))
-                .filter(|n| !self.kernels_claimed.contains(&join(&dir, n).to_ascii_lowercase()))
+                .filter(|n| {
+                    !self
+                        .kernels_claimed
+                        .contains(&join(&dir, n).to_ascii_lowercase())
+                })
                 .collect();
-            let has_shim = files.iter().any(|n| n.to_ascii_lowercase().starts_with("shim"));
+            let has_shim = files
+                .iter()
+                .any(|n| n.to_ascii_lowercase().starts_with("shim"));
             for name in &files {
                 let l = name.to_ascii_lowercase();
                 if has_shim && l.starts_with("grub") {
@@ -409,7 +468,13 @@ impl VolumeScan<'_> {
     fn macos(&mut self) {
         let p = "\\System\\Library\\CoreServices\\boot.efi";
         if self.vol.exists(p)
-            && let Some(e) = self.push(String::from("macOS"), "boot.efi", String::from("macos"), p.to_string(), None)
+            && let Some(e) = self.push(
+                String::from("macOS"),
+                "boot.efi",
+                String::from("macos"),
+                p.to_string(),
+                None,
+            )
         {
             e.id = String::from("auto-osx");
         }
@@ -424,7 +489,13 @@ impl VolumeScan<'_> {
         for p in candidates {
             if self.vol.exists(&p) {
                 let name = file_name(&p).to_string();
-                if let Some(e) = self.push(String::from("UEFI Shell"), &name, String::from("shell"), p, None) {
+                if let Some(e) = self.push(
+                    String::from("UEFI Shell"),
+                    &name,
+                    String::from("shell"),
+                    p,
+                    None,
+                ) {
                     e.id = String::from("auto-efi-shell");
                 }
                 break;
@@ -437,11 +508,18 @@ impl VolumeScan<'_> {
             .iter()
             .find_map(|p| self.vol.read_string(p, 8192))
             .map(|t| OsRelease::parse(&t));
-        let root = self.vol.read_string("\\etc\\fstab", 32 * 1024).and_then(|t| fstab_root(&t));
+        let root = self
+            .vol
+            .read_string("\\etc\\fstab", 32 * 1024)
+            .and_then(|t| fstab_root(&t));
 
         for dir in ["\\", "\\boot"] {
             let listing = self.vol.list(dir);
-            let names: Vec<&str> = listing.iter().filter(|f| !f.is_dir).map(|f| f.name.as_str()).collect();
+            let names: Vec<&str> = listing
+                .iter()
+                .filter(|f| !f.is_dir)
+                .map(|f| f.name.as_str())
+                .collect();
             let conf = listing
                 .iter()
                 .find(|f| f.name.eq_ignore_ascii_case("refind_linux.conf"))
@@ -449,7 +527,9 @@ impl VolumeScan<'_> {
                 .and_then(|t| refind_linux_options(&t));
 
             for &name in &names {
-                let Some(suffix) = kernel_suffix(name) else { continue };
+                let Some(suffix) = kernel_suffix(name) else {
+                    continue;
+                };
                 let path = join(dir, name);
                 if self.kernels_claimed.contains(&path.to_ascii_lowercase()) {
                     continue;
@@ -466,11 +546,16 @@ impl VolumeScan<'_> {
                 match (&conf, &root) {
                     (Some(c), _) => opts.push(c.clone()),
                     (None, Some(r)) => opts.push(format!("root={r} rw")),
-                    (None, None) => log::warn!("{path}: no refind_linux.conf or fstab; booting without root="),
+                    (None, None) => {
+                        log::warn!("{path}: no refind_linux.conf or fstab; booting without root=")
+                    }
                 }
                 let (title, os) = match &osrel {
                     Some(r) => (
-                        r.pretty_name.clone().or(r.name.clone()).unwrap_or_else(|| String::from("Linux")),
+                        r.pretty_name
+                            .clone()
+                            .or(r.name.clone())
+                            .unwrap_or_else(|| String::from("Linux")),
                         r.id.clone().unwrap_or_else(|| guess_os(name)),
                     ),
                     None => (String::from("Linux"), guess_os(name)),
@@ -482,12 +567,20 @@ impl VolumeScan<'_> {
 
     fn fallback(&mut self) {
         let p = format!("\\EFI\\BOOT\\BOOT{}.EFI", ARCH.to_ascii_uppercase());
-        let Some(size) = self.vol.file_size(&p) else { return };
+        let Some(size) = self.vol.file_size(&p) else {
+            return;
+        };
         if self.sizes.contains(&size) {
             return;
         }
         let name = file_name(&p).to_string();
-        self.push(String::from("Fallback boot loader"), &name, String::from("efi"), p, None);
+        self.push(
+            String::from("Fallback boot loader"),
+            &name,
+            String::from("efi"),
+            p,
+            None,
+        );
     }
 }
 
@@ -509,15 +602,25 @@ fn backslashes(p: &str) -> String {
 }
 
 fn contains_ci(hay: &str, needle: &str) -> bool {
-    hay.to_ascii_lowercase().contains(&needle.to_ascii_lowercase())
+    hay.to_ascii_lowercase()
+        .contains(&needle.to_ascii_lowercase())
 }
 
 /// Shim and firmware helpers that sit beside real loaders but are not boot targets.
 fn is_helper(name: &str) -> bool {
     let l = name.to_ascii_lowercase();
-    ["mm", "fb", "mokmanager", "hashtool", "keytool", "fwupd", "bootmgr", "fallback"]
-        .iter()
-        .any(|p| l.starts_with(p))
+    [
+        "mm",
+        "fb",
+        "mokmanager",
+        "hashtool",
+        "keytool",
+        "fwupd",
+        "bootmgr",
+        "fallback",
+    ]
+    .iter()
+    .any(|p| l.starts_with(p))
 }
 
 fn loader_identity(dir: &str, file: &str) -> (String, String) {
@@ -554,9 +657,33 @@ fn loader_identity(dir: &str, file: &str) -> (String, String) {
 fn guess_os(s: &str) -> String {
     let l = s.to_ascii_lowercase();
     for id in [
-        "kubuntu", "arch", "debian", "ubuntu", "fedora", "nixos", "gentoo", "manjaro", "opensuse", "pop", "mint",
-        "void", "alpine", "endeavouros", "cachyos", "windows", "centos", "kali", "elementary", "deepin", "zorin",
-        "solus", "antergos", "parabola", "android", "freebsd", "openbsd",
+        "kubuntu",
+        "arch",
+        "debian",
+        "ubuntu",
+        "fedora",
+        "nixos",
+        "gentoo",
+        "manjaro",
+        "opensuse",
+        "pop",
+        "mint",
+        "void",
+        "alpine",
+        "endeavouros",
+        "cachyos",
+        "windows",
+        "centos",
+        "kali",
+        "elementary",
+        "deepin",
+        "zorin",
+        "solus",
+        "antergos",
+        "parabola",
+        "android",
+        "freebsd",
+        "openbsd",
     ] {
         if l.contains(id) {
             return String::from(id);
@@ -571,10 +698,15 @@ fn guess_os(s: &str) -> String {
 /// The part of a kernel file name after its prefix, e.g. `-linux` for `vmlinuz-linux`.
 fn kernel_suffix(name: &str) -> Option<&str> {
     let l = name.to_ascii_lowercase();
-    if [".sig", ".bak", ".old", ".asc", ".signed", ".hmac"].iter().any(|s| l.ends_with(s)) {
+    if [".sig", ".bak", ".old", ".asc", ".signed", ".hmac"]
+        .iter()
+        .any(|s| l.ends_with(s))
+    {
         return None;
     }
-    ["vmlinuz", "bzimage", "kernel"].iter().find_map(|p| l.starts_with(p).then(|| &name[p.len()..]))
+    ["vmlinuz", "bzimage", "kernel"]
+        .iter()
+        .find_map(|p| l.starts_with(p).then(|| &name[p.len()..]))
 }
 
 fn find_initrd<'a>(names: &[&'a str], suffix: &str) -> Option<&'a str> {
@@ -593,7 +725,10 @@ fn find_initrd<'a>(names: &[&'a str], suffix: &str) -> Option<&'a str> {
 }
 
 fn strip_initrd_affixes(l: &str) -> &str {
-    let l = l.trim_start_matches("initramfs").trim_start_matches("initrd").trim_start_matches(".img");
+    let l = l
+        .trim_start_matches("initramfs")
+        .trim_start_matches("initrd")
+        .trim_start_matches(".img");
     let l = l.trim_start_matches(['-', '.']);
     l.trim_end_matches(".img").trim_end_matches(".gz")
 }
@@ -642,7 +777,9 @@ impl Bls {
             if line.starts_with('#') {
                 continue;
             }
-            let Some((k, v)) = line.split_once(char::is_whitespace) else { continue };
+            let Some((k, v)) = line.split_once(char::is_whitespace) else {
+                continue;
+            };
             let v = v.trim().to_string();
             match k {
                 "title" => b.title = Some(v),
@@ -676,7 +813,9 @@ impl OsRelease {
     fn parse(text: &str) -> Self {
         let mut r = OsRelease::default();
         for line in text.lines() {
-            let Some((k, v)) = line.trim().split_once('=') else { continue };
+            let Some((k, v)) = line.trim().split_once('=') else {
+                continue;
+            };
             let v = v.trim().trim_matches(['"', '\'']).to_string();
             match k {
                 "ID" => r.id = Some(v),
@@ -729,8 +868,14 @@ fn version_cmp(a: &str, b: &str) -> core::cmp::Ordering {
             (Some(x), Some(y)) if x.is_ascii_digit() && y.is_ascii_digit() => {
                 let na = a.iter().take_while(|c| c.is_ascii_digit()).count();
                 let nb = b.iter().take_while(|c| c.is_ascii_digit()).count();
-                let va = core::str::from_utf8(&a[..na]).ok().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
-                let vb = core::str::from_utf8(&b[..nb]).ok().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+                let va = core::str::from_utf8(&a[..na])
+                    .ok()
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .unwrap_or(0);
+                let vb = core::str::from_utf8(&b[..nb])
+                    .ok()
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .unwrap_or(0);
                 if va != vb {
                     return va.cmp(&vb);
                 }

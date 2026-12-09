@@ -1,7 +1,7 @@
 //! Line icons built from distance-field primitives, so they stay crisp at any scale.
 
 use crate::geom::isqrt;
-use crate::mask::{edge_coverage, rounded_box_sdf, Mask, ONE};
+use crate::mask::{Mask, ONE, edge_coverage, rounded_box_sdf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Glyph {
@@ -72,7 +72,10 @@ impl Rot {
 
     /// Rotates by the inverse angle, mapping screen space into the shape's frame.
     fn inv(&self, x: i64, y: i64) -> (i64, i64) {
-        ((x * self.c + y * self.s) / ONE, (-x * self.s + y * self.c) / ONE)
+        (
+            (x * self.c + y * self.s) / ONE,
+            (-x * self.s + y * self.c) / ONE,
+        )
     }
 }
 
@@ -102,7 +105,10 @@ pub fn render(glyph: Glyph, size: i32, stroke: f32) -> Mask {
             let tangent = (ca, -sa);
             let normal = (sa, ca);
             let head = ra_f * 0.42;
-            let tip = (end.0 + tangent.0 * head * 0.75, end.1 + tangent.1 * head * 0.75);
+            let tip = (
+                end.0 + tangent.0 * head * 0.75,
+                end.1 + tangent.1 * head * 0.75,
+            );
             let w1 = (end.0 + normal.0 * head * 0.6, end.1 + normal.1 * head * 0.6);
             let w2 = (end.0 - normal.0 * head * 0.6, end.1 - normal.1 * head * 0.6);
             let p = |v: (f32, f32)| (v.0 as i64, v.1 as i64);
@@ -130,7 +136,13 @@ pub fn render(glyph: Glyph, size: i32, stroke: f32) -> Mask {
                 let mut solid = r - body;
                 for t in &teeth {
                     let (tx, ty) = t.inv(x, y);
-                    solid = solid.min(rounded_box_sdf(tx, ty + tooth_c, tooth_hw, tooth_hh, rb / 2));
+                    solid = solid.min(rounded_box_sdf(
+                        tx,
+                        ty + tooth_c,
+                        tooth_hw,
+                        tooth_hh,
+                        rb / 2,
+                    ));
                 }
                 edge_coverage(solid.max(hole - r))
             })

@@ -7,11 +7,11 @@ use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use openboot_gfx::catalog;
-use openboot_gfx::text::Typography;
-use openboot_gfx::image::Image;
-use openboot_gfx::ui::{Config, Entry, Input, Lock, Tool, Ui};
 use openboot_gfx::Canvas;
+use openboot_gfx::catalog;
+use openboot_gfx::image::Image;
+use openboot_gfx::text::Typography;
+use openboot_gfx::ui::{Config, Entry, Input, Lock, Tool, Ui};
 
 const REGULAR: &[u8] = include_bytes!("../../../assets/fonts/Inter-Regular.ttf");
 const SEMIBOLD: &[u8] = include_bytes!("../../../assets/fonts/Inter-SemiBold.ttf");
@@ -61,7 +61,12 @@ fn art_png() -> Vec<u8> {
         for x in 0..n {
             let i = ((y * n + x) * 4) as usize;
             let stripe = if (x + y) / 32 % 2 == 0 { 40 } else { 0 };
-            px[i..i + 4].copy_from_slice(&[(230 - y / 3) as u8, (90 + x / 4 + stripe) as u8, (60 + y / 2) as u8, 255]);
+            px[i..i + 4].copy_from_slice(&[
+                (230 - y / 3) as u8,
+                (90 + x / 4 + stripe) as u8,
+                (60 + y / 2) as u8,
+                255,
+            ]);
         }
     }
     encode_png(n, n, &px)
@@ -72,7 +77,12 @@ fn wallpaper_png(w: u32, h: u32) -> Vec<u8> {
     for y in 0..h {
         for x in 0..w {
             let i = ((y * w + x) * 4) as usize;
-            px[i..i + 4].copy_from_slice(&[(x * 90 / w) as u8 + 20, (y * 120 / h) as u8 + 40, 110, 255]);
+            px[i..i + 4].copy_from_slice(&[
+                (x * 90 / w) as u8 + 20,
+                (y * 120 / h) as u8 + 40,
+                110,
+                255,
+            ]);
         }
     }
     encode_png(w, h, &px)
@@ -124,8 +134,16 @@ fn main() {
 
     let entries = vec![
         entry("arch", "Arch Linux", "vmlinuz-linux · ESP"),
-        entry("windows", "Windows Boot Manager", "\\EFI\\Microsoft\\Boot\\bootmgfw.efi"),
-        entry("nixos", "NixOS 25.11 (Xantusia)", "Linux 6.18.4 · Unified kernel image"),
+        entry(
+            "windows",
+            "Windows Boot Manager",
+            "\\EFI\\Microsoft\\Boot\\bootmgfw.efi",
+        ),
+        entry(
+            "nixos",
+            "NixOS 25.11 (Xantusia)",
+            "Linux 6.18.4 · Unified kernel image",
+        ),
         entry("fedora", "Fedora Linux 43", "shimx64.efi · Fedora"),
         entry("shell", "UEFI Shell", "\\EFI\\tools\\shellx64.efi"),
     ];
@@ -139,17 +157,37 @@ fn main() {
         .flat_map(|g| {
             let day = 10 + g - 30;
             let base = format!("Generation {g}, 2026-11-{day:02} 14:{:02}", g + 3);
-            if g == 41 { vec![base.clone(), format!("Generation {g}-gaming, 2026-11-{day:02} 14:{:02}", g + 3)] } else { vec![base] }
+            if g == 41 {
+                vec![
+                    base.clone(),
+                    format!("Generation {g}-gaming, 2026-11-{day:02} 14:{:02}", g + 3),
+                ]
+            } else {
+                vec![base]
+            }
         })
         .collect();
     entries[3].image = Some(art.clone());
     let typo = Typography::new(REGULAR, SEMIBOLD).expect("fonts");
     let t0 = Instant::now();
-    let mut ui = Ui::new(w, h, typo, entries.clone(), tools.iter().map(|&t| t.into()).collect(), Config::default(), 0.0);
+    let mut ui = Ui::new(
+        w,
+        h,
+        typo,
+        entries.clone(),
+        tools.iter().map(|&t| t.into()).collect(),
+        Config::default(),
+        0.0,
+    );
     ui.set_clock("Tue 8 Dec  23:41".into());
     ui.set_lock(Some(Lock::Locked));
     eprintln!("init {w}x{h}: {:?}", t0.elapsed());
-    let mut sim = Sim { ui, now: 0.0, frames: 0, painted: 0 };
+    let mut sim = Sim {
+        ui,
+        now: 0.0,
+        frames: 0,
+        painted: 0,
+    };
 
     let shot = |sim: &Sim, name: &str| save(sim.ui.frame(), &out.join(format!("{name}.png")));
 
@@ -179,7 +217,8 @@ fn main() {
 
     sim.ui.handle(Input::Up);
     sim.run_until(3.5);
-    sim.ui.notify("Failed to start loader: Security Violation".into());
+    sim.ui
+        .notify("Failed to start loader: Security Violation".into());
     sim.run_until(3.9);
     shot(&sim, "06-notice");
 
@@ -220,7 +259,20 @@ fn main() {
         e.image.get_or_insert_with(|| logo.clone());
     }
     let typo = Typography::new(REGULAR, SEMIBOLD).expect("fonts");
-    let mut tiles = Sim { ui: Ui::new(w, h, typo, entries, tools.iter().map(|&t| t.into()).collect(), cfg, 0.0), now: 0.0, frames: 0, painted: 0 };
+    let mut tiles = Sim {
+        ui: Ui::new(
+            w,
+            h,
+            typo,
+            entries,
+            tools.iter().map(|&t| t.into()).collect(),
+            cfg,
+            0.0,
+        ),
+        now: 0.0,
+        frames: 0,
+        painted: 0,
+    };
     tiles.ui.handle(Input::Right);
     tiles.run_until(1.5);
     shot(&tiles, "08-tiles-wallpaper");

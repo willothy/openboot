@@ -9,19 +9,31 @@ const LABEL: &str = "openboot";
 
 /// The whole-disk device and partition number backing the filesystem at `mount`.
 fn partition_of(mount: &Path) -> io::Result<(PathBuf, u32)> {
-    let out = Command::new("findmnt").args(["-n", "-o", "SOURCE", "--target"]).arg(mount).output()?;
+    let out = Command::new("findmnt")
+        .args(["-n", "-o", "SOURCE", "--target"])
+        .arg(mount)
+        .output()?;
     let source = String::from_utf8_lossy(&out.stdout).trim().to_string();
     if source.is_empty() {
-        return Err(io::Error::other(format!("can't find the device mounted at {}", mount.display())));
+        return Err(io::Error::other(format!(
+            "can't find the device mounted at {}",
+            mount.display()
+        )));
     }
     let dev = fs::canonicalize(&source)?;
-    let name = dev.file_name().and_then(|n| n.to_str()).ok_or_else(|| io::Error::other("bad device name"))?;
+    let name = dev
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| io::Error::other("bad device name"))?;
     let sys = fs::canonicalize(Path::new("/sys/class/block").join(name))?;
     let part: u32 = fs::read_to_string(sys.join("partition"))?
         .trim()
         .parse()
         .map_err(|_| io::Error::other(format!("{source} is not a partition")))?;
-    let disk = sys.parent().and_then(|p| p.file_name()).ok_or_else(|| io::Error::other("no parent disk"))?;
+    let disk = sys
+        .parent()
+        .and_then(|p| p.file_name())
+        .ok_or_else(|| io::Error::other("no parent disk"))?;
     Ok((Path::new("/dev").join(disk), part))
 }
 
@@ -36,7 +48,12 @@ fn parse_efibootmgr(text: &str) -> BootOptions {
     let mut entries = Vec::new();
     for line in text.lines() {
         if let Some(o) = line.strip_prefix("BootOrder:") {
-            order = o.trim().split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+            order = o
+                .trim()
+                .split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
         } else if let Some(rest) = line.strip_prefix("Boot")
             && rest.len() > 4
             && rest[..4].chars().all(|c| c.is_ascii_hexdigit())
@@ -73,13 +90,25 @@ pub fn register(esp: &Path, loader: &str) -> io::Result<()> {
         None => {
             let (disk, part) = partition_of(esp)?;
             let disk = disk.to_string_lossy().into_owned();
-            efibootmgr(&["-c", "-d", &disk, "-p", &part.to_string(), "-L", LABEL, "-l", loader])?;
+            efibootmgr(&[
+                "-c",
+                "-d",
+                &disk,
+                "-p",
+                &part.to_string(),
+                "-L",
+                LABEL,
+                "-l",
+                loader,
+            ])?;
             println!("created boot option {LABEL} for {loader}, first in BootOrder");
             return Ok(());
         }
     };
     if opts.order.first() != Some(&num) {
-        let order: Vec<String> = std::iter::once(num.clone()).chain(opts.order.into_iter().filter(|n| *n != num)).collect();
+        let order: Vec<String> = std::iter::once(num.clone())
+            .chain(opts.order.into_iter().filter(|n| *n != num))
+            .collect();
         efibootmgr(&["-o", &order.join(",")])?;
         println!("moved Boot{num} ({LABEL}) to the front of BootOrder");
     }

@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 use uefi::proto::device_path::DevicePathNodeEnum;
 use uefi::proto::loaded_image::LoadedImage;
 use uefi::runtime::{self, ResetType, VariableAttributes, VariableVendor};
-use uefi::{boot, cstr16, guid, Status};
+use uefi::{Status, boot, cstr16, guid};
 
 use crate::scan::Origin;
 
@@ -18,7 +18,12 @@ pub fn origin() -> Option<Origin> {
     let mut path = String::new();
     for node in li.file_path()?.node_iter() {
         if let Ok(DevicePathNodeEnum::MediaFilePath(fp)) = node.as_enum() {
-            let units: Vec<u16> = fp.path_name().to_vec().into_iter().take_while(|&c| c != 0).collect();
+            let units: Vec<u16> = fp
+                .path_name()
+                .to_vec()
+                .into_iter()
+                .take_while(|&c| c != 0)
+                .collect();
             let part = String::from_utf16_lossy(&units);
             if !path.is_empty() && !path.ends_with('\\') && !part.starts_with('\\') {
                 path.push('\\');
@@ -38,11 +43,15 @@ pub fn last_entry() -> Option<String> {
 }
 
 pub fn remember(key: &str) {
-    let attrs = VariableAttributes::NON_VOLATILE | VariableAttributes::BOOTSERVICE_ACCESS | VariableAttributes::RUNTIME_ACCESS;
+    let attrs = VariableAttributes::NON_VOLATILE
+        | VariableAttributes::BOOTSERVICE_ACCESS
+        | VariableAttributes::RUNTIME_ACCESS;
     if last_entry().as_deref() == Some(key) {
         return;
     }
-    if let Err(e) = runtime::set_variable(cstr16!("OpenbootLastEntry"), &VENDOR, attrs, key.as_bytes()) {
+    if let Err(e) =
+        runtime::set_variable(cstr16!("OpenbootLastEntry"), &VENDOR, attrs, key.as_bytes())
+    {
         log::warn!("can't save last entry: {:?}", e.status());
     }
 }
@@ -56,14 +65,22 @@ fn read_u64(name: &uefi::CStr16) -> Option<u64> {
 }
 
 pub fn firmware_setup_supported() -> bool {
-    read_u64(cstr16!("OsIndicationsSupported")).is_some_and(|v| v & OS_INDICATION_BOOT_TO_FW_UI != 0)
+    read_u64(cstr16!("OsIndicationsSupported"))
+        .is_some_and(|v| v & OS_INDICATION_BOOT_TO_FW_UI != 0)
 }
 
 pub fn reboot_to_firmware() -> Result<(), String> {
     let v = read_u64(cstr16!("OsIndications")).unwrap_or(0) | OS_INDICATION_BOOT_TO_FW_UI;
-    let attrs = VariableAttributes::NON_VOLATILE | VariableAttributes::BOOTSERVICE_ACCESS | VariableAttributes::RUNTIME_ACCESS;
-    runtime::set_variable(cstr16!("OsIndications"), &VariableVendor::GLOBAL_VARIABLE, attrs, &v.to_le_bytes())
-        .map_err(|e| format!("can't request firmware setup: {:?}", e.status()))?;
+    let attrs = VariableAttributes::NON_VOLATILE
+        | VariableAttributes::BOOTSERVICE_ACCESS
+        | VariableAttributes::RUNTIME_ACCESS;
+    runtime::set_variable(
+        cstr16!("OsIndications"),
+        &VariableVendor::GLOBAL_VARIABLE,
+        attrs,
+        &v.to_le_bytes(),
+    )
+    .map_err(|e| format!("can't request firmware setup: {:?}", e.status()))?;
     reset(ResetType::COLD)
 }
 
@@ -78,7 +95,9 @@ pub fn reset(kind: ResetType) -> ! {
 pub fn clock_text() -> Option<String> {
     let t = runtime::get_time().ok()?;
     const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
     let (y, m, d) = (t.year() as i32, t.month() as i32, t.day() as i32);
     if !(1..=12).contains(&m) {
         return None;

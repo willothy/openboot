@@ -44,7 +44,8 @@ pub fn wait(timeout: Duration) {
         return;
     };
     // SAFETY: a plain timer event with no notification function.
-    let Ok(timer) = (unsafe { boot::create_event(EventType::TIMER, Tpl::APPLICATION, None, None) }) else {
+    let Ok(timer) = (unsafe { boot::create_event(EventType::TIMER, Tpl::APPLICATION, None, None) })
+    else {
         boot::stall(timeout);
         return;
     };

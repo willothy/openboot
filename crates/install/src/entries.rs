@@ -25,7 +25,11 @@ impl Generation {
     /// Reads `/nix/var/nix/profiles/system-N-link`.
     pub fn from_link(link: &Path) -> Option<Self> {
         let name = link.file_name()?.to_str()?;
-        let number = name.strip_prefix("system-")?.strip_suffix("-link")?.parse().ok()?;
+        let number = name
+            .strip_prefix("system-")?
+            .strip_suffix("-link")?
+            .parse()
+            .ok()?;
         let text = match fs::read_to_string(link.join("boot.json")) {
             Ok(t) => t,
             Err(e) => {
@@ -81,12 +85,20 @@ pub fn install(o: &Opts, gens: &[Generation]) -> io::Result<()> {
     let mut written = BTreeSet::new();
     for g in gens {
         let date = date(g.built);
-        let mut specs: Vec<(String, String, &BootSpec)> = vec![(format!("{PREFIX}{}", g.number), o.title.clone(), &g.doc.v1)];
+        let mut specs: Vec<(String, String, &BootSpec)> =
+            vec![(format!("{PREFIX}{}", g.number), o.title.clone(), &g.doc.v1)];
         for (name, s) in &g.doc.specialisations {
-            specs.push((format!("{PREFIX}{}-specialisation-{name}", g.number), format!("{} ({name})", o.title), &s.v1));
+            specs.push((
+                format!("{PREFIX}{}-specialisation-{name}", g.number),
+                format!("{} ({name})", o.title),
+                &s.v1,
+            ));
         }
         for (name, title, spec) in specs {
-            let title = format!("{title} (Generation {} {}, built on {date})", g.number, spec.label);
+            let title = format!(
+                "{title} (Generation {} {}, built on {date})",
+                g.number, spec.label
+            );
             match entry(o, &nixos_dir, &name, title, g.number.to_string(), spec) {
                 Ok(e) => {
                     write_atomic(&entries_dir.join(format!("{name}.conf")), &e.render())?;
@@ -96,11 +108,22 @@ pub fn install(o: &Opts, gens: &[Generation]) -> io::Result<()> {
             }
         }
     }
-    println!("{} boot entries for {} generations", written.len(), gens.len());
+    println!(
+        "{} boot entries for {} generations",
+        written.len(),
+        gens.len()
+    );
     collect_garbage(&entries_dir, &nixos_dir, &written)
 }
 
-fn entry(o: &Opts, nixos_dir: &Path, name: &str, title: String, version: String, spec: &BootSpec) -> io::Result<Entry> {
+fn entry(
+    o: &Opts,
+    nixos_dir: &Path,
+    name: &str,
+    title: String,
+    version: String,
+    spec: &BootSpec,
+) -> io::Result<Entry> {
     let linux = copy_store_file(o, nixos_dir, &spec.kernel, true)?;
     let mut initrds = Vec::new();
     if let Some(initrd) = &spec.initrd {
@@ -124,20 +147,30 @@ fn entry(o: &Opts, nixos_dir: &Path, name: &str, title: String, version: String,
         options.push(' ');
         options.push_str(p);
     }
-    Ok(Entry { title, version, sort_key: o.sort_key.clone(), linux, initrds, options })
+    Ok(Entry {
+        title,
+        version,
+        sort_key: o.sort_key.clone(),
+        linux,
+        initrds,
+        options,
+    })
 }
 
 /// `/nix/store/abc-linux-6.18/bzImage` -> `abc-linux-6.18-bzImage.efi`.
 pub fn store_file_name(path: &Path) -> Option<String> {
     let mut parts = path.strip_prefix("/nix/store").ok()?.components();
     let dir = parts.next()?.as_os_str().to_str()?;
-    let rest: Vec<&str> = parts.map(|c| c.as_os_str().to_str()).collect::<Option<_>>()?;
+    let rest: Vec<&str> = parts
+        .map(|c| c.as_os_str().to_str())
+        .collect::<Option<_>>()?;
     Some(format!("{dir}-{}.efi", rest.join("-")))
 }
 
 /// Copies a store file to `EFI/nixos` unless already there; store paths are immutable.
 fn copy_store_file(o: &Opts, nixos_dir: &Path, src: &Path, signed: bool) -> io::Result<String> {
-    let name = store_file_name(src).ok_or_else(|| io::Error::other(format!("{} is not in the Nix store", src.display())))?;
+    let name = store_file_name(src)
+        .ok_or_else(|| io::Error::other(format!("{} is not in the Nix store", src.display())))?;
     let dst = nixos_dir.join(&name);
     if !dst.exists() {
         let tmp = dst.with_extension("tmp");
@@ -158,11 +191,17 @@ fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
 
 /// Removes NixOS entries that were not just written (including systemd-boot's,
 /// as its builder does), then any file in `EFI/nixos` no remaining entry refers to.
-fn collect_garbage(entries_dir: &Path, nixos_dir: &Path, written: &BTreeSet<String>) -> io::Result<()> {
+fn collect_garbage(
+    entries_dir: &Path,
+    nixos_dir: &Path,
+    written: &BTreeSet<String>,
+) -> io::Result<()> {
     let mut referenced = BTreeSet::new();
     for e in fs::read_dir(entries_dir)? {
         let path = e?.path();
-        let Some(name) = path.file_name().and_then(|n| n.to_str()).map(String::from) else { continue };
+        let Some(name) = path.file_name().and_then(|n| n.to_str()).map(String::from) else {
+            continue;
+        };
         if !name.ends_with(".conf") {
             continue;
         }
@@ -175,7 +214,9 @@ fn collect_garbage(entries_dir: &Path, nixos_dir: &Path, written: &BTreeSet<Stri
     }
     for e in fs::read_dir(nixos_dir)? {
         let path = e?.path();
-        let Some(name) = path.file_name().and_then(|n| n.to_str()) else { continue };
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
         if path.is_file() && !referenced.contains(&name.to_ascii_lowercase()) {
             fs::remove_file(&path)?;
         }
@@ -241,14 +282,21 @@ mod tests {
             version: "3".into(),
             sort_key: "nixos".into(),
             linux: "/EFI/nixos/abc-linux-bzImage.efi".into(),
-            initrds: vec!["/EFI/nixos/def-initrd-initrd.efi".into(), "/EFI/nixos/nixos-generation-3-secrets.efi".into()],
+            initrds: vec![
+                "/EFI/nixos/def-initrd-initrd.efi".into(),
+                "/EFI/nixos/nixos-generation-3-secrets.efi".into(),
+            ],
             options: "init=/nix/store/x/init quiet".into(),
         };
         let text = e.render();
         assert!(text.contains("sort-key nixos\n"));
         assert_eq!(
             referenced_files(&text),
-            ["abc-linux-bzimage.efi", "def-initrd-initrd.efi", "nixos-generation-3-secrets.efi"]
+            [
+                "abc-linux-bzimage.efi",
+                "def-initrd-initrd.efi",
+                "nixos-generation-3-secrets.efi"
+            ]
         );
     }
 

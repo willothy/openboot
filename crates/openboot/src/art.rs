@@ -15,7 +15,7 @@ use openboot_gfx::image::Image;
 use openboot_gfx::ui::Tool;
 use uefi::Handle;
 
-use crate::fs::{join, Volume};
+use crate::fs::{Volume, join};
 use crate::scan::{BootEntry, Origin};
 
 mod builtin {
@@ -97,13 +97,17 @@ impl Art {
 
     fn theme(&mut self, names: &[String]) -> Option<Image> {
         let dir = self.icon_dir.clone();
-        names.iter().find_map(|n| self.load(self.origin, &join(&dir, n), MAX_ICON))
+        names
+            .iter()
+            .find_map(|n| self.load(self.origin, &join(&dir, n), MAX_ICON))
     }
 
     fn builtin(&mut self, names: &[String]) -> Option<Image> {
-        let (name, bytes) = names
-            .iter()
-            .find_map(|n| builtin::ICONS.iter().find(|(b, _)| b.eq_ignore_ascii_case(n)))?;
+        let (name, bytes) = names.iter().find_map(|n| {
+            builtin::ICONS
+                .iter()
+                .find(|(b, _)| b.eq_ignore_ascii_case(n))
+        })?;
         let key = (0, format!("builtin:{name}"));
         if let Some(hit) = self.cache.get(&key) {
             return hit.clone();
@@ -116,7 +120,9 @@ impl Art {
     pub fn entry(&mut self, e: &BootEntry) -> Option<Image> {
         if let Some(p) = &e.icon_path {
             let path = resolve(&self.base_dir, p);
-            return self.load(self.origin, &path, MAX_ICON).or_else(|| self.load(e.device, &path, MAX_ICON));
+            return self
+                .load(self.origin, &path, MAX_ICON)
+                .or_else(|| self.load(e.device, &path, MAX_ICON));
         }
         if let Some(img) = self.load(e.device, &beside(&e.path), MAX_ICON) {
             return Some(img);
