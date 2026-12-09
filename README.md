@@ -38,6 +38,9 @@ zero-config dual boot) and pairs it with a smooth, resolution-independent UI.
   the time spent in it; and `bootctl set-default`, `set-oneshot`,
   `set-timeout` and `systemctl reboot --boot-loader-entry=…` /
   `--boot-loader-menu=…` choose what openboot boots next.
+- **One boot screen, menu to desktop.** With the NixOS module's Plymouth
+  theme, openboot leaves its loading screen up when it starts Linux and
+  Plymouth carries on from that exact frame, with the same progress bar.
 - **rEFInd-style extras.** Loads drivers from `drivers/` and `drivers_x64/`,
   remembers the last entry in NVRAM, and offers reboot into firmware setup,
   restart and shutdown.
@@ -47,11 +50,13 @@ zero-config dual boot) and pairs it with a smooth, resolution-independent UI.
 | Path | What |
 | --- | --- |
 | `crates/gfx` | `no_std` renderer and UI: canvas, SDF masks, text, springs, the menu scene |
-| `crates/openboot` | The UEFI application: scanning, config, display, input, launching |
+| `crates/config` | `openboot.toml`, shared by openboot and its host tools |
+| `crates/openboot` | The UEFI application: scanning, display, input, launching |
 | `crates/install` | `openboot-install`, which the NixOS module runs to install openboot and generation entries |
 | `crates/preview` | Renders UI frames to PNG on the host, for design work without a VM |
+| `crates/splash` | `openboot-splash`, which renders the Plymouth theme that carries on from openboot |
 | `xtask` | Build, assemble an ESP, and boot it in QEMU |
-| `nix` | Packages, the NixOS module and its VM test |
+| `nix` | Packages, the NixOS module and its VM tests |
 | `examples/openboot.toml` | Documented configuration |
 
 ## Hacking
@@ -127,6 +132,15 @@ UKI per generation; openboot is installed after it, signed with the same keys
 (`boot.lanzaboote.privateKeyFile`/`publicKeyFile`), and boots those UKIs
 directly, grouped into one tile. The systemd-boot that lanzaboote also installs
 is hidden from the menu.
+
+**One continuous boot screen:** set `boot.loader.openboot.plymouth.enable =
+true` and give openboot your screen's resolution
+(`settings.display.resolution = "2560x1440"`, or `plymouth.resolution`).
+Instead of fading to black, openboot leaves its loading screen up, and a
+Plymouth theme rendered by openboot's own renderer, at that resolution and
+with your settings, starts on exactly that frame and keeps filling the bar
+until the display manager takes over. Plymouth starts on the firmware's
+framebuffer, so the bar keeps moving while the GPU driver loads.
 
 ### Secure Boot
 
