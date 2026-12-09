@@ -137,6 +137,14 @@ pub fn scan(volumes: &mut [Volume], origin: &Origin, cfg: &Config) -> Found {
     found
 }
 
+/// Splits NixOS's systemd-boot titles, `NixOS (gaming) (Generation 42 NixOS 25.11 (Linux 6.18), built on ...)`,
+/// into the name and the generation description.
+fn split_generation(title: &str) -> Option<(String, String)> {
+    let at = title.find(" (Generation ")?;
+    let inner = title[at + 2..].strip_suffix(')')?;
+    Some((title[..at].to_string(), inner.to_string()))
+}
+
 /// Groups entries of the same family on the same volume, each group newest first.
 /// Groups keep the position of their first member.
 pub fn group(entries: &[BootEntry]) -> Vec<Vec<usize>> {
@@ -281,7 +289,11 @@ impl VolumeScan<'_> {
             }
             self.kernels_claimed.push(path.to_ascii_lowercase());
             let title = bls.title.clone().unwrap_or_else(|| f.name.trim_end_matches(".conf").to_string());
-            let detail = match &bls.version {
+            let (title, version) = match split_generation(&title) {
+                Some((t, g)) => (t, Some(g)),
+                None => (title, bls.version.clone()),
+            };
+            let detail = match &version {
                 Some(v) if v.starts_with("Generation") => v.clone(),
                 Some(v) => format!("Linux {v}"),
                 None => file_name(&path).to_string(),
@@ -292,7 +304,7 @@ impl VolumeScan<'_> {
             };
             let opts = (!opts.is_empty()).then(|| core::mem::take(&mut opts).join(" "));
             let family = bls.sort_key.clone().unwrap_or_else(|| title.clone());
-            found.push(Found { title, detail, os, path, opts, family, version: bls.version.clone() });
+            found.push(Found { title, detail, os, path, opts, family, version });
         }
         found.sort_by(|a, b| version_cmp(&b.detail, &a.detail));
         for f in found {
