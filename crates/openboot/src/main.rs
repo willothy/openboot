@@ -12,6 +12,7 @@ mod fs;
 mod input;
 mod launch;
 mod logger;
+mod sbat;
 mod scan;
 mod system;
 
