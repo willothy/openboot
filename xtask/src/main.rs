@@ -137,6 +137,26 @@ fn build(o: &Opts, debugcon: bool) -> PathBuf {
         .join("openboot.efi")
 }
 
+/// NixOS-style BLS entries (as systemd-boot's builder writes them) that chainload
+/// an openboot copy, so generation grouping and the submenu can be tried out.
+fn demo_generations(esp: &Path) {
+    let dir = esp.join("loader/entries");
+    fs::create_dir_all(&dir).unwrap();
+    for g in 37..=42 {
+        let entry = |name: &str, title: &str| {
+            let text = format!(
+                "title {title}\nversion Generation {g} NixOS Xantusia 25.11.20261{g:03}, Linux Kernel 6.18.{g}, Built on 2026-11-{:02}\nsort-key nixos\nefi /demo/generation.efi\n",
+                g - 20
+            );
+            fs::write(dir.join(format!("{name}.conf")), text).unwrap();
+        };
+        entry(&format!("nixos-generation-{g}"), "NixOS");
+        if g == 41 {
+            entry(&format!("nixos-generation-{g}-specialisation-gaming"), "NixOS (gaming)");
+        }
+    }
+}
+
 fn copy(from: &Path, to: &Path) {
     fs::create_dir_all(to.parent().unwrap()).unwrap();
     fs::copy(from, to).unwrap_or_else(|e| {
@@ -176,11 +196,13 @@ fn esp(o: &Opts, debugcon: bool) -> PathBuf {
     fs::write(esp.join("EFI/BOOT/openboot.toml"), config).unwrap();
 
     if o.demo {
-        let mut loaders: Vec<PathBuf> = ["fedora", "debian", "nixos"]
+        let mut loaders: Vec<PathBuf> = ["fedora", "debian"]
             .iter()
             .map(|dir| esp.join(format!("EFI/{dir}/grub{suffix}.efi")))
             .collect();
         loaders.push(esp.join("EFI/Microsoft/Boot/bootmgfw.efi"));
+        loaders.push(esp.join("demo/generation.efi"));
+        demo_generations(&esp);
         for l in &loaders {
             copy(&bin, l);
             if o.secure_boot {
