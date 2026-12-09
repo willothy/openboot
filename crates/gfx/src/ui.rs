@@ -65,9 +65,9 @@ pub enum Tool {
 impl Tool {
     pub fn label(self) -> &'static str {
         match self {
-            Tool::Firmware => "Firmware Settings",
+            Tool::Firmware => "Firmware settings",
             Tool::Restart => "Restart",
-            Tool::Shutdown => "Shut Down",
+            Tool::Shutdown => "Shut down",
         }
     }
 
@@ -207,16 +207,15 @@ struct Metrics {
     subtitle_y: i32,
     countdown_size: u16,
     countdown_y: i32,
-    bar_w: i32,
-    bar_h: i32,
-    tool_d: i32,
+    tool_h: i32,
     tool_gap: i32,
-    tool_pad: i32,
+    tool_pad_x: i32,
+    tool_inner_gap: i32,
     tool_icon: i32,
-    tool_y: i32,
     tool_label_size: u16,
     hint_size: u16,
-    hint_y: i32,
+    /// Baseline of the footer: system actions on the left, key hints on the right.
+    footer_y: i32,
     brand_size: u16,
     header_y: i32,
     lock_size: i32,
@@ -234,9 +233,10 @@ impl Metrics {
         let px = |v: f32| (v * s + 0.5) as i32;
         let pt = |v: f32| (v * s + 0.5) as u16;
         let tile = px(148.0);
-        let row_y = (h as f32 * 0.40) as i32 - tile / 2;
-        let title_y = row_y + tile + px(84.0);
-        let tool_d = px(58.0);
+        let row_y = (h as f32 * 0.42) as i32 - tile / 2;
+        let title_y = row_y + tile + px(80.0);
+        let subtitle_y = title_y + px(34.0);
+        let footer_y = h - px(52.0);
         Self {
             s,
             margin: px(72.0),
@@ -249,29 +249,27 @@ impl Metrics {
             lift: 4.0 * s,
             row_y,
             mono_size: pt(58.0),
-            title_size: pt(30.0),
+            title_size: pt(34.0),
             title_y,
             subtitle_size: pt(17.0),
-            subtitle_y: title_y + px(32.0),
+            subtitle_y,
             countdown_size: pt(15.0),
-            countdown_y: title_y + px(86.0),
-            bar_w: px(180.0),
-            bar_h: px(4.0).max(2),
-            tool_d,
-            tool_gap: px(30.0),
-            tool_pad: px(6.0),
-            tool_icon: px(26.0),
-            tool_y: h - px(196.0),
-            tool_label_size: pt(14.0),
+            countdown_y: subtitle_y + px(40.0),
+            tool_h: px(44.0),
+            tool_gap: px(6.0),
+            tool_pad_x: px(16.0),
+            tool_inner_gap: px(10.0),
+            tool_icon: px(20.0),
+            tool_label_size: pt(15.0),
             hint_size: pt(14.0),
-            hint_y: h - px(40.0),
+            footer_y,
             brand_size: pt(18.0),
             header_y: px(52.0),
             lock_size: px(22.0),
             sub_row: px(44.0),
-            sub_w: px(960.0).min(w - 2 * px(72.0)),
+            sub_w: px(720.0).min(w - 2 * px(72.0)),
             sub_top: title_y + px(30.0),
-            sub_bottom: h - px(110.0),
+            sub_bottom: footer_y - px(64.0),
             progress_w: px(320.0),
             progress_h: px(6.0).max(3),
         }
@@ -315,20 +313,17 @@ struct Masks {
     tile_shadow: Mask,
     ring: Mask,
     plate: Mask,
-    tool_disc: Mask,
-    tool_ring: Mask,
-    tool_plate: Mask,
+    tool_plates: Vec<Mask>,
+    tool_rings: Vec<Mask>,
     tool_glyphs: Vec<Mask>,
     lock: Option<Mask>,
     sub_plate: Mask,
-    bar: Mask,
     progress: Mask,
 }
 
 impl Masks {
-    fn new(m: &Metrics, tools: &[ToolButton]) -> Self {
+    fn new(m: &Metrics, tools: &[ToolButton], tool_w: &[i32]) -> Self {
         let ring_size = m.tile + 2 * m.ring_pad;
-        let tool_ring = m.tool_d + 2 * m.tool_pad;
         let stroke = (2.5 * m.s).max(1.5);
         Self {
             tile: Mask::rounded_rect(m.tile, m.tile, m.radius),
@@ -336,16 +331,20 @@ impl Masks {
             tile_shadow: Mask::shadow(m.tile, m.tile, m.radius, m.shadow_blur),
             ring: Mask::rounded_ring(ring_size, ring_size, m.radius + m.ring_pad, stroke),
             plate: Mask::rounded_rect(ring_size, ring_size, m.radius + m.ring_pad),
-            tool_disc: Mask::circle(m.tool_d),
-            tool_ring: Mask::rounded_ring(tool_ring, tool_ring, tool_ring / 2, stroke),
-            tool_plate: Mask::circle(tool_ring),
+            tool_plates: tool_w
+                .iter()
+                .map(|&w| Mask::rounded_rect(w, m.tool_h, m.tool_h / 2))
+                .collect(),
+            tool_rings: tool_w
+                .iter()
+                .map(|&w| Mask::rounded_ring(w, m.tool_h, m.tool_h / 2, stroke))
+                .collect(),
             tool_glyphs: tools
                 .iter()
                 .map(|t| icons::render(t.tool.glyph(), m.tool_icon, (2.2 * m.s).max(1.5)))
                 .collect(),
             lock: None,
             sub_plate: Mask::rounded_rect(m.sub_w, m.sub_row, m.px(12.0)),
-            bar: Mask::rounded_rect(m.bar_w, m.bar_h, m.bar_h / 2),
             progress: Mask::rounded_rect(m.progress_w, m.progress_h, m.progress_h / 2),
         }
     }
@@ -386,12 +385,6 @@ enum Label {
     Entry(usize),
 }
 
-#[derive(Clone, Copy, Debug)]
-enum BarKind {
-    Countdown,
-    Progress,
-}
-
 enum Kind {
     Plate {
         x: i32,
@@ -416,17 +409,6 @@ enum Kind {
         y: i32,
         alpha: u32,
         focus: u32,
-        disc: bool,
-    },
-    ToolRing {
-        x: i32,
-        y: i32,
-        alpha: u32,
-    },
-    ToolPlate {
-        x: i32,
-        y: i32,
-        alpha: u32,
     },
     Lock {
         x: i32,
@@ -447,8 +429,7 @@ enum Kind {
         color: u32,
         alpha: u32,
     },
-    Bar {
-        kind: BarKind,
+    Progress {
         x: i32,
         y: i32,
         fill: i32,
@@ -496,6 +477,8 @@ pub struct Ui {
     frame: Canvas,
     entries: Vec<Entry>,
     tools: Vec<Tool>,
+    /// Width of each system action button: icon, label and padding.
+    tool_w: Vec<i32>,
     art: Vec<Art>,
     tool_art: Vec<Option<Image>>,
 
@@ -508,7 +491,6 @@ pub struct Ui {
     tool_focus: Vec<Spring>,
     ring_x: Spring,
     scroll: Spring,
-    tool_ring_x: Spring,
     entries_active: Spring,
     progress_shown: Spring,
 
@@ -528,6 +510,8 @@ pub struct Ui {
 
     countdown: Option<(f32, f32)>,
     countdown_cancelled: Option<f32>,
+    /// Seconds last shown by the countdown, kept while it fades out.
+    countdown_secs: i32,
     notice: Option<(String, f32)>,
     clock: String,
     lock: Option<Lock>,
@@ -541,7 +525,7 @@ impl Ui {
     pub fn new(
         width: usize,
         height: usize,
-        typo: Typography,
+        mut typo: Typography,
         entries: Vec<Entry>,
         tools: Vec<ToolButton>,
         cfg: Config,
@@ -549,7 +533,14 @@ impl Ui {
     ) -> Self {
         let (w, h) = (width as i32, height as i32);
         let m = Metrics::new(w, h, cfg.scale);
-        let masks = Masks::new(&m, &tools);
+        let tool_w: Vec<i32> = tools
+            .iter()
+            .map(|t| {
+                let label = typo.measure(Weight::Regular, m.tool_label_size, t.tool.label());
+                2 * m.tool_pad_x + m.tool_icon + m.tool_inner_gap + label.width
+            })
+            .collect();
+        let masks = Masks::new(&m, &tools, &tool_w);
         let mut bg = Canvas::new(width, height);
         background::paint(
             &mut bg,
@@ -570,7 +561,7 @@ impl Ui {
             .map(|t| {
                 t.image
                     .as_ref()
-                    .map(|img| img.contain(m.tool_icon * 3 / 2, m.tool_icon * 3 / 2))
+                    .map(|img| img.contain(m.tool_icon, m.tool_icon))
             })
             .collect();
         let tools: Vec<Tool> = tools.into_iter().map(|t| t.tool).collect();
@@ -618,6 +609,7 @@ impl Ui {
             frame,
             entries,
             tools,
+            tool_w,
             art,
             tool_art,
             phase,
@@ -629,7 +621,6 @@ impl Ui {
             tool_focus,
             ring_x: Spring::new(0.0, omega * 1.1),
             scroll: Spring::new(0.0, omega),
-            tool_ring_x: Spring::new(0.0, omega * 1.1),
             entries_active: Spring::new((row == Row::Entries) as u32 as f32, omega),
             progress_shown: Spring::new(0.0, omega * 0.6),
             label,
@@ -643,6 +634,7 @@ impl Ui {
             sub_scroll: Spring::new(0.0, omega),
             countdown,
             countdown_cancelled: None,
+            countdown_secs: 0,
             notice: None,
             clock: String::new(),
             lock: None,
@@ -654,7 +646,6 @@ impl Ui {
         ui.retarget();
         ui.ring_x.snap(ui.ring_x.target);
         ui.scroll.snap(ui.scroll.target);
-        ui.tool_ring_x.snap(ui.tool_ring_x.target);
         if row == Row::Tools {
             ui.tool_focus[0].snap(1.0);
         }
@@ -723,14 +714,33 @@ impl Ui {
         (i as i32 * (self.m.tile + self.m.gap)) as f32
     }
 
-    fn tools_left(&self) -> i32 {
+    fn tools_width(&self) -> i32 {
         let n = self.tools.len() as i32;
-        let tw = n * self.m.tool_d + (n - 1).max(0) * self.m.tool_gap;
-        (self.w - tw) / 2
+        self.tool_w.iter().sum::<i32>() + (n - 1).max(0) * self.m.tool_gap
     }
 
-    fn tool_offset(&self, i: usize) -> f32 {
-        (i as i32 * (self.m.tool_d + self.m.tool_gap)) as f32
+    /// Key hints for the current focus, as (keys, action).
+    fn hints(&self) -> Vec<(&'static str, &'static str)> {
+        if self.sub.is_some() {
+            return vec![("↑ ↓", "Choose"), ("Enter", "Boot"), ("Esc", "Back")];
+        }
+        match self.row {
+            Row::Entries => {
+                let mut v = vec![("← →", "Choose"), ("Enter", "Boot")];
+                if self
+                    .entries
+                    .get(self.sel)
+                    .is_some_and(|e| e.versions.len() > 1)
+                {
+                    v.push(("Tab", "Versions"));
+                }
+                if !self.tools.is_empty() {
+                    v.push(("↓", "System"));
+                }
+                v
+            }
+            Row::Tools => vec![("← →", "Choose"), ("Enter", "Select"), ("↑", "Back")],
+        }
     }
 
     fn retarget(&mut self) {
@@ -740,7 +750,6 @@ impl Ui {
         let centre = self.tile_offset(self.sel) + self.m.tile as f32 / 2.0 - avail as f32 / 2.0;
         self.scroll.set(centre.clamp(0.0, max_scroll));
         self.ring_x.set(self.tile_offset(self.sel));
-        self.tool_ring_x.set(self.tool_offset(self.tool_sel));
         for (i, f) in self.focus.iter_mut().enumerate() {
             f.set((self.row == Row::Entries && i == self.sel) as u32 as f32);
         }
@@ -869,7 +878,6 @@ impl Ui {
             .chain([
                 &mut self.ring_x,
                 &mut self.scroll,
-                &mut self.tool_ring_x,
                 &mut self.entries_active,
                 &mut self.progress_shown,
                 &mut self.sub_open,
@@ -919,7 +927,6 @@ impl Ui {
             || [
                 &self.ring_x,
                 &self.scroll,
-                &self.tool_ring_x,
                 &self.entries_active,
                 &self.sub_open,
                 &self.sub_y,
@@ -1145,8 +1152,7 @@ impl Ui {
             nodes.push(Node {
                 bbox: Rect::new(bx, by, m.progress_w, m.progress_h),
                 key: Key::new().add(11).add(fill).add(bar_a).0,
-                kind: Kind::Bar {
-                    kind: BarKind::Progress,
+                kind: Kind::Progress {
                     x: bx,
                     y: by,
                     fill,
@@ -1224,16 +1230,11 @@ impl Ui {
             (None, Some(t)) => (1.0 - ease_out_cubic(progress(now, t, 0.3))) * others,
             _ => 0.0,
         };
+        if let Some((start, dur)) = self.countdown {
+            self.countdown_secs = libm::ceilf((dur - (now - start)).max(0.0)) as i32;
+        }
         if cd_alpha > 0.0 && !self.entries.is_empty() && boot.is_none() {
-            let (remaining, frac) = match self.countdown {
-                Some((start, dur)) => {
-                    let left = (dur - (now - start)).max(0.0);
-                    (left, if dur > 0.0 { left / dur } else { 0.0 })
-                }
-                None => (0.0, 0.0),
-            };
-            let secs = libm::ceilf(remaining) as i32;
-            let text = format!("Booting automatically in {secs}s");
+            let text = format!("Starting in {}s", self.countdown_secs);
             self.push_centered(
                 &mut nodes,
                 14,
@@ -1242,24 +1243,9 @@ impl Ui {
                 m.countdown_y,
                 &text,
                 self.cfg.theme.text_dim,
-                cd_alpha,
+                cd_alpha * closed,
                 text_w,
             );
-            let bx = (self.w - m.bar_w) / 2;
-            let by = m.countdown_y + m.px(14.0);
-            let fill = (frac * m.bar_w as f32) as i32;
-            let a = alpha_f(cd_alpha);
-            nodes.push(Node {
-                bbox: Rect::new(bx, by, m.bar_w, m.bar_h),
-                key: Key::new().add(15).add(fill).add(a).0,
-                kind: Kind::Bar {
-                    kind: BarKind::Countdown,
-                    x: bx,
-                    y: by,
-                    fill,
-                    alpha: a,
-                },
-            });
         }
 
         if let Some((msg, at)) = &self.notice {
@@ -1279,54 +1265,92 @@ impl Ui {
             );
         }
 
-        let tools_left = self.tools_left();
-        let tool_alpha = chrome * closed;
-        let tr = m.tool_d + 2 * m.tool_pad;
-        let tool_ring_x = tools_left + self.tool_ring_x.value as i32 - m.tool_pad;
-        let tool_ring_y = m.tool_y - m.tool_pad;
+        let hints = self.hints();
+        let hint_gap = m.px(7.0);
+        let hint_sep = m.px(28.0);
+        let measured: Vec<(i32, i32)> = hints
+            .iter()
+            .map(|(k, a)| {
+                (
+                    self.typo.measure(Weight::SemiBold, m.hint_size, k).width,
+                    self.typo.measure(Weight::Regular, m.hint_size, a).width,
+                )
+            })
+            .collect();
+        let hints_w = measured.iter().map(|(k, a)| k + hint_gap + a).sum::<i32>()
+            + (measured.len() as i32 - 1).max(0) * hint_sep;
+        let tools_w = self.tools_width();
+        // One line when it fits; otherwise the actions sit centred above the hints.
+        let inline = 2 * m.margin - m.tool_pad_x + tools_w + m.px(48.0) + hints_w <= self.w;
+        let (tools_x, tools_baseline, hints_x) = if inline {
+            // The buttons' padding hangs into the margin so their icons align with it.
+            (
+                m.margin - m.tool_pad_x,
+                m.footer_y,
+                self.w - m.margin - hints_w,
+            )
+        } else {
+            (
+                (self.w - tools_w) / 2,
+                m.footer_y - m.px(60.0),
+                (self.w - hints_w) / 2,
+            )
+        };
+
+        let tool_alpha = alpha_f(chrome * lerp(0.4, 1.0, closed));
+        let tool_y = tools_baseline - m.hint_size as i32 * 36 / 100 - m.tool_h / 2;
+        let mut x = tools_x;
         for i in 0..self.tools.len() {
-            let x = tools_left + self.tool_offset(i) as i32;
+            let w = self.tool_w[i];
             let focus = alpha_f(self.tool_focus[i].value);
-            let alpha = alpha_f(tool_alpha);
-            let label_w = m.px(200.0);
-            let bbox = Rect::new(x, m.tool_y, m.tool_d, m.tool_d).union(&Rect::new(
-                x + m.tool_d / 2 - label_w / 2,
-                m.tool_y + m.tool_d,
-                label_w,
-                m.px(44.0),
-            ));
             nodes.push(Node {
-                bbox,
-                key: Key::new().add(20).add(i as i64).add(focus).add(alpha).0,
+                bbox: Rect::new(x, tool_y, w, m.tool_h),
+                key: Key::new()
+                    .add(20)
+                    .add(i as i64)
+                    .add(x)
+                    .add(tool_y)
+                    .add(focus)
+                    .add(tool_alpha)
+                    .0,
                 kind: Kind::Tool {
                     i,
                     x,
-                    y: m.tool_y,
-                    alpha,
+                    y: tool_y,
+                    alpha: tool_alpha,
                     focus,
-                    disc: tiles,
                 },
             });
+            x += w + m.tool_gap;
         }
-        if !self.tools.is_empty() {
-            let a = alpha_f(tool_alpha * (1.0 - self.entries_active.value));
-            nodes.push(Node {
-                bbox: Rect::new(tool_ring_x, tool_ring_y, tr, tr),
-                key: Key::new().add(21).add(tool_ring_x).add(a).0,
-                kind: if tiles {
-                    Kind::ToolRing {
-                        x: tool_ring_x,
-                        y: tool_ring_y,
-                        alpha: a,
-                    }
-                } else {
-                    Kind::ToolPlate {
-                        x: tool_ring_x,
-                        y: tool_ring_y,
-                        alpha: a,
-                    }
-                },
-            });
+
+        let mut x = hints_x;
+        for (i, ((k, a), (kw, aw))) in hints.iter().zip(&measured).enumerate() {
+            let id = 50 + 2 * i as i64;
+            self.push_text(
+                &mut nodes,
+                id,
+                Weight::SemiBold,
+                m.hint_size,
+                x,
+                m.footer_y,
+                k,
+                self.cfg.theme.text,
+                chrome * 0.6,
+            );
+            x += kw + hint_gap;
+            self.push_text(
+                &mut nodes,
+                id + 1,
+                Weight::Regular,
+                m.hint_size,
+                x,
+                m.footer_y,
+                a,
+                self.cfg.theme.text_dim,
+                chrome * 0.8,
+            );
+            x += aw + hint_sep;
         }
 
         let brand = self.cfg.brand.clone();
@@ -1370,30 +1394,6 @@ impl Ui {
                 kind: Kind::Lock { x, y, alpha },
             });
         }
-        let has_versions = self
-            .entries
-            .get(self.sel)
-            .is_some_and(|e| e.versions.len() > 1);
-        let hint = match (self.row, self.sub.is_some()) {
-            (_, true) => "↑  ↓  Choose        Enter  Boot        Esc  Back",
-            (Row::Entries, false) if has_versions => {
-                "←  →  Choose        Enter  Boot        Tab  Versions        ↓  System"
-            }
-            (Row::Entries, false) => "←  →  Choose        Enter  Boot        ↓  System",
-            (Row::Tools, false) => "←  →  Choose        Enter  Select        ↑  Back",
-        };
-        self.push_centered(
-            &mut nodes,
-            32,
-            Weight::Regular,
-            m.hint_size,
-            m.hint_y,
-            hint,
-            self.cfg.theme.text_dim,
-            chrome * 0.5,
-            text_w,
-        );
-
         nodes
     }
 
@@ -1454,16 +1454,42 @@ impl Ui {
             } else {
                 self.cfg.theme.text_dim
             };
-            self.push_centered(
+            let inset = m.px(20.0);
+            let baseline = top as i32 + baseline_in_row;
+            let (name, details) = match label.split_once('\t') {
+                Some((n, d)) => (n, d),
+                None => (label.as_str(), ""),
+            };
+            let details_w = if details.is_empty() {
+                0
+            } else {
+                let w = self.typo.measure(Weight::Regular, size, details).width;
+                self.push_text(
+                    nodes,
+                    42,
+                    Weight::Regular,
+                    size,
+                    x + m.sub_w - inset - w,
+                    baseline,
+                    details,
+                    self.cfg.theme.text_dim,
+                    a * if sel == Some(i) { 0.9 } else { 0.6 },
+                );
+                w + m.px(32.0)
+            };
+            let name =
+                self.typo
+                    .ellipsize(Weight::Regular, size, name, m.sub_w - 2 * inset - details_w);
+            self.push_text(
                 nodes,
                 41,
                 Weight::Regular,
                 size,
-                top as i32 + baseline_in_row,
-                label,
+                x + inset,
+                baseline,
+                &name,
                 color,
                 a,
-                m.sub_w - m.px(48.0),
             );
         }
     }
@@ -1749,62 +1775,57 @@ impl Painter<'_> {
                 y,
                 alpha,
                 focus,
-                disc,
             } => {
-                if disc {
-                    let bg = crate::color::lerp(0xFFFFFF, self.theme.accent, focus);
-                    self.frame.draw_mask(
-                        &mk.tool_disc,
-                        x,
-                        y,
-                        bg,
-                        mul8(alpha, 22 + mul8(focus, 200)),
-                    );
-                }
-                if let Some(img) = &self.tool_art[i] {
-                    let (ix, iy) = (
-                        x + (m.tool_d - img.width) / 2,
-                        y + (m.tool_d - img.height) / 2,
-                    );
-                    self.frame.draw_image(img, ix, iy, alpha, None);
-                } else {
-                    let g = &mk.tool_glyphs[i];
-                    let gx = x + (m.tool_d - g.width) / 2;
-                    let gy = y + (m.tool_d - g.height) / 2;
-                    if disc {
-                        let fg = crate::color::lerp(self.theme.text, 0x0b0d16, focus);
-                        self.frame
-                            .draw_mask(g, gx, gy, fg, mul8(alpha, 200 + mul8(focus, 55)));
-                    } else {
+                if self.tiles {
+                    self.frame
+                        .draw_mask(&mk.tool_plates[i], x, y, 0xFFFFFF, mul8(alpha, 16));
+                    if focus > 0 {
                         self.frame.draw_mask(
-                            g,
-                            gx,
-                            gy,
-                            self.theme.text,
-                            mul8(alpha, 120 + mul8(focus, 135)),
+                            &mk.tool_rings[i],
+                            x,
+                            y,
+                            self.theme.accent,
+                            mul8(alpha, focus),
                         );
                     }
-                }
-                if focus > 0 {
-                    let label = self.tools[i].label();
-                    let b = self.typo.measure(Weight::Regular, m.tool_label_size, label);
-                    let lx = x + (m.tool_d - b.width) / 2;
-                    let ly = y + m.tool_d + m.px(28.0);
-                    self.typo.draw(
-                        self.frame,
-                        Weight::Regular,
-                        m.tool_label_size,
-                        lx,
-                        ly,
-                        label,
+                } else if focus > 0 {
+                    self.frame.draw_mask(
+                        &mk.tool_plates[i],
+                        x,
+                        y,
                         self.theme.text,
-                        mul8(alpha, focus),
+                        mul8(alpha, mul8(focus, 26)),
                     );
                 }
-            }
-            Kind::ToolRing { x, y, alpha } => {
-                self.frame
-                    .draw_mask(&mk.tool_ring, x, y, self.theme.accent, alpha);
+                let ix = x + m.tool_pad_x;
+                let icon_alpha = mul8(alpha, 150 + mul8(focus, 105));
+                if let Some(img) = &self.tool_art[i] {
+                    let (gx, gy) = (
+                        ix + (m.tool_icon - img.width) / 2,
+                        y + (m.tool_h - img.height) / 2,
+                    );
+                    self.frame.draw_image(img, gx, gy, icon_alpha, None);
+                } else {
+                    let g = &mk.tool_glyphs[i];
+                    let (gx, gy) = (
+                        ix + (m.tool_icon - g.width) / 2,
+                        y + (m.tool_h - g.height) / 2,
+                    );
+                    self.frame.draw_mask(g, gx, gy, self.theme.text, icon_alpha);
+                }
+                let label = self.tools[i].label();
+                let color = crate::color::lerp(self.theme.text_dim, self.theme.text, focus);
+                let baseline = y + m.tool_h / 2 + m.tool_label_size as i32 * 36 / 100;
+                self.typo.draw(
+                    self.frame,
+                    Weight::Regular,
+                    m.tool_label_size,
+                    ix + m.tool_icon + m.tool_inner_gap,
+                    baseline,
+                    label,
+                    color,
+                    alpha,
+                );
             }
             Kind::SubPlate { x, y, alpha } => {
                 self.frame
@@ -1814,10 +1835,6 @@ impl Painter<'_> {
                 if let Some(g) = &mk.lock {
                     self.frame.draw_mask(g, x, y, self.theme.text_dim, alpha);
                 }
-            }
-            Kind::ToolPlate { x, y, alpha } => {
-                self.frame
-                    .draw_mask(&mk.tool_plate, x, y, self.theme.text, mul8(alpha, 26));
             }
             Kind::Text {
                 weight,
@@ -1831,17 +1848,8 @@ impl Painter<'_> {
                 self.typo
                     .draw(self.frame, weight, size, x, baseline, text, color, alpha);
             }
-            Kind::Bar {
-                kind,
-                x,
-                y,
-                fill,
-                alpha,
-            } => {
-                let mask = match kind {
-                    BarKind::Countdown => &mk.bar,
-                    BarKind::Progress => &mk.progress,
-                };
+            Kind::Progress { x, y, fill, alpha } => {
+                let mask = &mk.progress;
                 self.frame.draw_mask(mask, x, y, 0xFFFFFF, mul8(alpha, 36));
                 let accent = self.theme.accent;
                 self.frame.clipped(Rect::new(x, y, fill, mask.height), |c| {
