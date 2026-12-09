@@ -99,6 +99,33 @@ pub enum Input {
     /// Opens the versions submenu (Tab, F2 or Insert).
     Options,
     Char(char),
+    /// The pointer moved to this screen position.
+    Pointer {
+        x: i32,
+        y: i32,
+    },
+    /// The primary button was pressed, or the screen tapped, at the pointer.
+    Click,
+    /// The wheel turned by this many notches; positive is towards the user.
+    Scroll(i32),
+}
+
+/// What is under the pointer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Target {
+    Tile(usize),
+    Version(usize),
+    Tool(usize),
+}
+
+/// Where the footer's system actions and key hints go this frame.
+struct Footer {
+    hints: Vec<(&'static str, &'static str)>,
+    /// Widths of each hint's keys and action.
+    measured: Vec<(i32, i32)>,
+    hints_x: i32,
+    tools_x: i32,
+    tool_y: i32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -214,6 +241,8 @@ struct Metrics {
     tool_icon: i32,
     tool_label_size: u16,
     hint_size: u16,
+    hint_gap: i32,
+    hint_sep: i32,
     /// Baseline of the footer: system actions on the left, key hints on the right.
     footer_y: i32,
     brand_size: u16,
@@ -262,6 +291,8 @@ impl Metrics {
             tool_icon: px(20.0),
             tool_label_size: pt(15.0),
             hint_size: pt(14.0),
+            hint_gap: px(7.0),
+            hint_sep: px(28.0),
             footer_y,
             brand_size: pt(18.0),
             header_y: px(52.0),
@@ -317,6 +348,7 @@ struct Masks {
     tool_rings: Vec<Mask>,
     tool_glyphs: Vec<Mask>,
     lock: Option<Mask>,
+    cursor: icons::Cursor,
     sub_plate: Mask,
     progress: Mask,
 }
@@ -344,6 +376,7 @@ impl Masks {
                 .map(|t| icons::render(t.tool.glyph(), m.tool_icon, (2.2 * m.s).max(1.5)))
                 .collect(),
             lock: None,
+            cursor: icons::cursor(m.px(24.0)),
             sub_plate: Mask::rounded_rect(m.sub_w, m.sub_row, m.px(12.0)),
             progress: Mask::rounded_rect(m.progress_w, m.progress_h, m.progress_h / 2),
         }
@@ -414,6 +447,10 @@ enum Kind {
         x: i32,
         y: i32,
         alpha: u32,
+    },
+    Cursor {
+        x: i32,
+        y: i32,
     },
     SubPlate {
         x: i32,
@@ -515,6 +552,8 @@ pub struct Ui {
     notice: Option<(String, f32)>,
     clock: String,
     lock: Option<Lock>,
+    /// Where the pointer is, while it is in use; hidden again by the keyboard.
+    cursor: Option<(i32, i32)>,
 
     prev: Vec<(Rect, u64)>,
     prev_fade: u32,
@@ -638,6 +677,7 @@ impl Ui {
             notice: None,
             clock: String::new(),
             lock: None,
+            cursor: None,
             prev: Vec::new(),
             prev_fade: u32::MAX,
             dirty: Vec::new(),
@@ -719,6 +759,147 @@ impl Ui {
         self.tool_w.iter().sum::<i32>() + (n - 1).max(0) * self.m.tool_gap
     }
 
+    fn footer(&mut self) -> Footer {
+        let m = self.m;
+        let hints = self.hints();
+        let measured: Vec<(i32, i32)> = hints
+            .iter()
+            .map(|(k, a)| {
+                (
+                    self.typo.measure(Weight::SemiBold, m.hint_size, k).width,
+                    self.typo.measure(Weight::Regular, m.hint_size, a).width,
+                )
+            })
+            .collect();
+        let hints_w = measured
+            .iter()
+            .map(|(k, a)| k + m.hint_gap + a)
+            .sum::<i32>()
+            + (measured.len() as i32 - 1).max(0) * m.hint_sep;
+        let tools_w = self.tools_width();
+        // One line when it fits; otherwise the actions sit centred above the hints.
+        let inline = 2 * m.margin - m.tool_pad_x + tools_w + m.px(48.0) + hints_w <= self.w;
+        let (tools_x, tools_baseline, hints_x) = if inline {
+            // The buttons' padding hangs into the margin so their icons align with it.
+            (
+                m.margin - m.tool_pad_x,
+                m.footer_y,
+                self.w - m.margin - hints_w,
+            )
+        } else {
+            (
+                (self.w - tools_w) / 2,
+                m.footer_y - m.px(60.0),
+                (self.w - hints_w) / 2,
+            )
+        };
+        Footer {
+            hints,
+            measured,
+            hints_x,
+            tools_x,
+            tool_y: tools_baseline - m.hint_size as i32 * 36 / 100 - m.tool_h / 2,
+        }
+    }
+
+    fn tool_x(&self, footer: &Footer, i: usize) -> i32 {
+        footer.tools_x + self.tool_w[..i].iter().sum::<i32>() + i as i32 * self.m.tool_gap
+    }
+
+    fn target_at(&mut self, x: i32, y: i32) -> Option<Target> {
+        let m = self.m;
+        if let Some((e, _)) = self.sub {
+            let sx = (self.w - m.sub_w) / 2;
+            let rows = ((m.sub_bottom - m.sub_top) / m.sub_row).max(1);
+            let bottom = m.sub_top + rows * m.sub_row;
+            if x >= sx && x < sx + m.sub_w && y >= m.sub_top && y < bottom {
+                let v = ((y - m.sub_top) as f32 + self.sub_scroll.value) as i32 / m.sub_row;
+                return (v >= 0 && (v as usize) < self.entries[e].versions.len())
+                    .then_some(Target::Version(v as usize));
+            }
+        }
+        let top = m.row_y - m.ring_pad;
+        if y >= top && y < top + m.tile + 2 * m.ring_pad {
+            let left = self.row_left() as f32 - self.scroll.value;
+            let hit = (0..self.entries.len()).find(|&i| {
+                let tx = (left + self.tile_offset(i)) as i32;
+                x >= tx - m.gap / 2 && x < tx + m.tile + m.gap / 2
+            });
+            if let Some(i) = hit {
+                return Some(Target::Tile(i));
+            }
+        }
+        let footer = self.footer();
+        if y >= footer.tool_y && y < footer.tool_y + m.tool_h {
+            return (0..self.tools.len())
+                .find(|&i| {
+                    let tx = self.tool_x(&footer, i);
+                    x >= tx && x < tx + self.tool_w[i]
+                })
+                .map(Target::Tool);
+        }
+        None
+    }
+
+    fn hover(&mut self, target: Option<Target>) {
+        match (target, self.sub) {
+            (Some(Target::Version(v)), Some((e, _))) => self.sub = Some((e, v)),
+            (Some(Target::Tile(i)), None) => {
+                self.row = Row::Entries;
+                self.sel = i;
+            }
+            (Some(Target::Tool(i)), None) => {
+                self.row = Row::Tools;
+                self.tool_sel = i;
+            }
+            _ => {}
+        }
+    }
+
+    fn pointer(&mut self, input: Input) -> Option<Action> {
+        let (x, y) = match input {
+            Input::Pointer { x, y } => {
+                self.cursor = Some((x, y));
+                (x, y)
+            }
+            _ => self.cursor?,
+        };
+        let target = self.target_at(x, y);
+        match input {
+            Input::Pointer { .. } => self.hover(target),
+            Input::Click => {
+                self.hover(target);
+                match (target, self.sub) {
+                    (Some(Target::Version(v)), Some((e, _))) => {
+                        return Some(Action::Boot {
+                            entry: e,
+                            version: v,
+                        });
+                    }
+                    (Some(Target::Tile(i)), None) => return Some(self.boot_tile(i)),
+                    (Some(Target::Tool(i)), None) => return Some(Action::Tool(self.tools[i])),
+                    (_, Some(_)) => self.sub = None,
+                    _ => {}
+                }
+            }
+            Input::Scroll(d) => match self.sub {
+                Some((e, v)) => {
+                    let last = self.entries[e].versions.len().saturating_sub(1) as i32;
+                    self.sub = Some((e, (v as i32 + d).clamp(0, last) as usize));
+                }
+                None if !self.entries.is_empty() => {
+                    self.row = Row::Entries;
+                    let last = self.entries.len() as i32 - 1;
+                    self.sel = (self.sel as i32 + d).clamp(0, last) as usize;
+                }
+                None => {}
+            },
+            _ => {}
+        }
+        self.retarget();
+        None
+    }
+
     /// Key hints for the current focus, as (keys, action).
     fn hints(&self) -> Vec<(&'static str, &'static str)> {
         if self.sub.is_some() {
@@ -763,7 +944,17 @@ impl Ui {
             let m = self.m;
             let n = self.entries[e].versions.len() as i32;
             let visible = ((m.sub_bottom - m.sub_top) / m.sub_row).max(1);
-            let first = (v as i32 - visible / 2).clamp(0, (n - visible).max(0));
+            let max_first = (n - visible).max(0);
+            let first = if self.cursor.is_some() {
+                // Under the pointer the list only scrolls to keep the choice in view,
+                // so rows don't slide beneath a still cursor.
+                let current = (self.sub_scroll.target / m.sub_row as f32) as i32;
+                current
+                    .clamp(v as i32 - visible + 1, v as i32)
+                    .clamp(0, max_first)
+            } else {
+                (v as i32 - visible / 2).clamp(0, max_first)
+            };
             self.sub_y.set((v as i32 * m.sub_row) as f32);
             self.sub_scroll.set((first * m.sub_row) as f32);
         }
@@ -804,6 +995,13 @@ impl Ui {
             return None;
         }
         self.cancel_countdown();
+        if matches!(
+            input,
+            Input::Pointer { .. } | Input::Click | Input::Scroll(_)
+        ) {
+            return self.pointer(input);
+        }
+        self.cursor = None;
         if let Some((e, v)) = self.sub {
             let nv = self.entries[e].versions.len();
             match input {
@@ -1265,42 +1463,11 @@ impl Ui {
             );
         }
 
-        let hints = self.hints();
-        let hint_gap = m.px(7.0);
-        let hint_sep = m.px(28.0);
-        let measured: Vec<(i32, i32)> = hints
-            .iter()
-            .map(|(k, a)| {
-                (
-                    self.typo.measure(Weight::SemiBold, m.hint_size, k).width,
-                    self.typo.measure(Weight::Regular, m.hint_size, a).width,
-                )
-            })
-            .collect();
-        let hints_w = measured.iter().map(|(k, a)| k + hint_gap + a).sum::<i32>()
-            + (measured.len() as i32 - 1).max(0) * hint_sep;
-        let tools_w = self.tools_width();
-        // One line when it fits; otherwise the actions sit centred above the hints.
-        let inline = 2 * m.margin - m.tool_pad_x + tools_w + m.px(48.0) + hints_w <= self.w;
-        let (tools_x, tools_baseline, hints_x) = if inline {
-            // The buttons' padding hangs into the margin so their icons align with it.
-            (
-                m.margin - m.tool_pad_x,
-                m.footer_y,
-                self.w - m.margin - hints_w,
-            )
-        } else {
-            (
-                (self.w - tools_w) / 2,
-                m.footer_y - m.px(60.0),
-                (self.w - hints_w) / 2,
-            )
-        };
-
+        let footer = self.footer();
         let tool_alpha = alpha_f(chrome * lerp(0.4, 1.0, closed));
-        let tool_y = tools_baseline - m.hint_size as i32 * 36 / 100 - m.tool_h / 2;
-        let mut x = tools_x;
+        let tool_y = footer.tool_y;
         for i in 0..self.tools.len() {
+            let x = self.tool_x(&footer, i);
             let w = self.tool_w[i];
             let focus = alpha_f(self.tool_focus[i].value);
             nodes.push(Node {
@@ -1321,11 +1488,10 @@ impl Ui {
                     focus,
                 },
             });
-            x += w + m.tool_gap;
         }
 
-        let mut x = hints_x;
-        for (i, ((k, a), (kw, aw))) in hints.iter().zip(&measured).enumerate() {
+        let mut x = footer.hints_x;
+        for (i, ((k, a), (kw, aw))) in footer.hints.iter().zip(&footer.measured).enumerate() {
             let id = 50 + 2 * i as i64;
             self.push_text(
                 &mut nodes,
@@ -1338,7 +1504,7 @@ impl Ui {
                 self.cfg.theme.text,
                 chrome * 0.6,
             );
-            x += kw + hint_gap;
+            x += kw + m.hint_gap;
             self.push_text(
                 &mut nodes,
                 id + 1,
@@ -1350,7 +1516,7 @@ impl Ui {
                 self.cfg.theme.text_dim,
                 chrome * 0.8,
             );
-            x += aw + hint_sep;
+            x += aw + m.hint_sep;
         }
 
         let brand = self.cfg.brand.clone();
@@ -1394,6 +1560,18 @@ impl Ui {
                 kind: Kind::Lock { x, y, alpha },
             });
         }
+        if let Some((x, y)) = self.cursor
+            && boot.is_none()
+        {
+            let c = &self.masks.cursor;
+            let (cx, cy) = (x - c.pad, y - c.pad);
+            nodes.push(Node {
+                bbox: Rect::new(cx, cy, c.fill.width, c.fill.height),
+                key: Key::new().add(60).add(cx).add(cy).0,
+                kind: Kind::Cursor { x: cx, y: cy },
+            });
+        }
+
         nodes
     }
 
@@ -1830,6 +2008,11 @@ impl Painter<'_> {
             Kind::SubPlate { x, y, alpha } => {
                 self.frame
                     .draw_mask(&mk.sub_plate, x, y, self.theme.text, mul8(alpha, 26));
+            }
+            Kind::Cursor { x, y } => {
+                self.frame
+                    .draw_mask(&mk.cursor.outline, x, y, 0x101218, 220);
+                self.frame.draw_mask(&mk.cursor.fill, x, y, 0xFFFFFF, 255);
             }
             Kind::Lock { x, y, alpha } => {
                 if let Some(g) = &mk.lock {

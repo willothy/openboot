@@ -170,3 +170,55 @@ pub fn render(glyph: Glyph, size: i32, stroke: f32) -> Mask {
 fn segment_sdf_from(a: (i64, i64), b: (i64, i64), r: i64) -> impl Fn(i64, i64) -> i64 {
     move |x, y| segment_sdf(x, y, a, b, r)
 }
+
+/// Signed distance to a closed polygon: negative inside (even-odd rule).
+fn polygon_sdf(px: i64, py: i64, pts: &[(i64, i64)]) -> i64 {
+    let mut d = i64::MAX;
+    let mut inside = false;
+    for (i, &a) in pts.iter().enumerate() {
+        let b = pts[(i + 1) % pts.len()];
+        d = d.min(segment_sdf(px, py, a, b, 0));
+        if (a.1 > py) != (b.1 > py) && px < a.0 + (b.0 - a.0) * (py - a.1) / (b.1 - a.1) {
+            inside = !inside;
+        }
+    }
+    if inside { -d } else { d }
+}
+
+/// The mouse pointer, an arrow `height` pixels tall, as fill and outline masks
+/// of the same size. The tip is `pad` pixels in from the masks' top-left corner.
+pub struct Cursor {
+    pub fill: Mask,
+    pub outline: Mask,
+    pub pad: i32,
+}
+
+pub fn cursor(height: i32) -> Cursor {
+    let pad = (height / 10).max(2);
+    let (w, h) = (height * 13 / 20 + 2 * pad, height + 2 * pad);
+    let unit = height as i64 * ONE / 20;
+    let (ox, oy) = (
+        pad as i64 * ONE - w as i64 * ONE / 2,
+        pad as i64 * ONE - h as i64 * ONE / 2,
+    );
+    let pts: alloc::vec::Vec<(i64, i64)> = [
+        (0.0, 0.0),
+        (0.0, 16.0),
+        (4.0, 12.5),
+        (7.0, 19.0),
+        (9.6, 17.9),
+        (6.7, 11.6),
+        (11.8, 11.6),
+    ]
+    .iter()
+    .map(|&(x, y): &(f32, f32)| (ox + (x * unit as f32) as i64, oy + (y * unit as f32) as i64))
+    .collect();
+    let outline_w = (height as i64 * ONE / 16).max(ONE);
+    Cursor {
+        fill: Mask::from_fn(w, h, |x, y| edge_coverage(polygon_sdf(x, y, &pts))),
+        outline: Mask::from_fn(w, h, |x, y| {
+            edge_coverage(polygon_sdf(x, y, &pts) - outline_w)
+        }),
+        pad,
+    }
+}
