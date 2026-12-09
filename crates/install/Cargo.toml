@@ -1,0 +1,10 @@
+[package]
+name = "openboot-install"
+description = "Installs openboot and NixOS boot entries to an EFI system partition"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde = { workspace = true, features = ["std"] }
+serde_json = "1"
