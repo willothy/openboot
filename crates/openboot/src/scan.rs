@@ -358,7 +358,8 @@ impl VolumeScan<'_> {
                 continue;
             }
             let lower = d.name.to_ascii_lowercase();
-            if matches!(lower.as_str(), "boot" | "linux" | "tools") {
+            // \EFI\nixos holds kernels and initrds for BLS entries and lanzaboote, not loaders.
+            if matches!(lower.as_str(), "boot" | "linux" | "tools" | "nixos") {
                 continue;
             }
             let dir = join("\\EFI", &d.name);
@@ -379,6 +380,7 @@ impl VolumeScan<'_> {
                 .filter(|f| !f.is_dir && f.name.to_ascii_lowercase().ends_with(".efi"))
                 .map(|f| f.name)
                 .filter(|n| !is_helper(n))
+                .filter(|n| !self.kernels_claimed.contains(&join(&dir, n).to_ascii_lowercase()))
                 .collect();
             let has_shim = files.iter().any(|n| n.to_ascii_lowercase().starts_with("shim"));
             for name in &files {
