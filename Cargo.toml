@@ -1,0 +1,28 @@
+[workspace]
+resolver = "3"
+members = ["crates/gfx", "crates/openboot", "crates/preview", "xtask"]
+default-members = ["crates/gfx", "crates/preview", "xtask"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+openboot-gfx = { path = "crates/gfx" }
+fontdue = { version = "0.9.5", default-features = false, features = ["hashbrown"] }
+libm = "0.2.16"
+log = "0.4.35"
+serde = { version = "1.0.230", default-features = false, features = ["alloc", "derive"] }
+toml = { version = "1.2.3", default-features = false, features = ["parse", "serde"] }
+uefi = { version = "0.42.0", features = ["alloc", "global_allocator", "panic_handler"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+
+[profile.dev]
+panic = "abort"
+opt-level = 1

@@ -1,0 +1,10 @@
+[package]
+name = "openboot-gfx"
+description = "Allocation-light software renderer and UI for openboot"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+fontdue.workspace = true
+libm.workspace = true

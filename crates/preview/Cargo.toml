@@ -1,0 +1,10 @@
+[package]
+name = "openboot-preview"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+openboot-gfx.workspace = true
+png = "0.18.1"
