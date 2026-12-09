@@ -210,6 +210,18 @@ fn esp(o: &Opts, debugcon: bool) -> PathBuf {
     }
     fs::create_dir_all(esp.join("EFI/BOOT")).unwrap();
     fs::write(esp.join("EFI/BOOT/openboot.toml"), config).unwrap();
+    // OVMF ships no mouse drivers; the dev shell builds EDK2's USB mouse and tablet drivers.
+    if let Ok(dir) = env::var("EDK2_MOUSE_DRIVERS")
+        && o.arch == "x86_64"
+    {
+        for d in ["UsbMouseDxe.efi", "UsbMouseAbsolutePointerDxe.efi"] {
+            let dst = esp.join(format!("EFI/BOOT/drivers_{suffix}/{d}"));
+            copy(&Path::new(&dir).join("X64").join(d), &dst);
+            if o.secure_boot {
+                sign(&dst, Key::Db);
+            }
+        }
+    }
 
     if o.demo {
         let mut loaders: Vec<PathBuf> = ["fedora", "debian"]
@@ -517,6 +529,14 @@ fn qemu(o: &Opts) {
             ),
         ]);
         cmd.args(["-global", "isa-debugcon.iobase=0xe9"]);
+        cmd.args([
+            "-device",
+            "qemu-xhci",
+            "-device",
+            "usb-mouse",
+            "-device",
+            "usb-tablet",
+        ]);
     }
     cmd.args([
         "-m", "1024", "-smp", "2", "-net", "none", "-serial", "stdio",
