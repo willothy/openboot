@@ -245,6 +245,38 @@ fn main() {
     sim.ui.handle(Input::Escape);
     sim.run_until(6.9);
 
+    let (wi, hi) = (w as i32, h as i32);
+    sim.ui.handle(Input::Pointer {
+        x: wi * 60 / 100,
+        y: hi * 43 / 100,
+    });
+    sim.run_until(7.4);
+    shot(&sim, "09-pointer-tile");
+    sim.ui.handle(Input::Pointer {
+        x: wi * 17 / 100,
+        y: hi - hi * 52 / 1080,
+    });
+    sim.run_until(7.9);
+    shot(&sim, "10-pointer-tool");
+    sim.ui.handle(Input::Pointer {
+        x: wi / 2,
+        y: hi * 42 / 100,
+    });
+    sim.run_until(8.2);
+    sim.ui.handle(Input::Options);
+    sim.ui.handle(Input::Pointer {
+        x: wi * 45 / 100,
+        y: hi * 72 / 100,
+    });
+    sim.run_until(8.8);
+    shot(&sim, "11-pointer-versions");
+    sim.ui.handle(Input::Escape);
+    sim.ui.handle(Input::Pointer {
+        x: wi / 2,
+        y: hi * 42 / 100,
+    });
+    sim.run_until(9.4);
+
     sim.ui.begin_boot(sim.ui.selected());
     for i in 0..10 {
         sim.ui.set_progress(i as f32 / 10.0);
