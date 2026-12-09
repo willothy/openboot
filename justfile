@@ -55,6 +55,10 @@ vm-sb *args:
 vm-shim *args:
     cargo xtask run --disk --demo --shim "$@"
 
+# NixOS VM test: build a disk image with the NixOS module and boot it through openboot
+nixos-test:
+    nix build .#checks.x86_64-linux.vm -L
+
 # Boot from QEMU's virtual FAT folder instead of a disk image (no image tools needed)
 vm-folder *args:
     cargo xtask run "$@"
