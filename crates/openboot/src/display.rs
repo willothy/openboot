@@ -1,6 +1,7 @@
 use openboot_gfx::{Canvas, Rect};
 use uefi::boot::{self, ScopedProtocol};
-use uefi::proto::console::gop::{BltOp, BltPixel, BltRegion, GraphicsOutput, PixelFormat};
+use uefi::proto::console::gop::{BltOp, BltPixel, BltRegion, EdidActive, EdidDiscovered, GraphicsOutput, PixelFormat};
+use uefi::Handle;
 
 use crate::config::Resolution;
 use crate::fs::open_shared;
@@ -26,10 +27,27 @@ impl Display {
         }
         let pick = match res {
             Resolution::Keep => None,
-            Resolution::Max => modes.iter().max_by_key(|m| {
-                let (w, h) = m.info().resolution();
-                w * h
-            }),
+            Resolution::Max => {
+                let native = native_resolution(handle);
+                log::info!("native resolution: {native:?}");
+                let area = |m: &&uefi::proto::console::gop::Mode| {
+                    let (w, h) = m.info().resolution();
+                    w * h
+                };
+                let (cw, ch) = current;
+                native
+                    .and_then(|n| modes.iter().find(|m| m.info().resolution() == n))
+                    .or_else(|| {
+                        modes
+                            .iter()
+                            .filter(|m| {
+                                let (w, h) = m.info().resolution();
+                                (w * ch).abs_diff(h * cw) * 50 <= h * cw
+                            })
+                            .max_by_key(area)
+                    })
+                    .or_else(|| modes.iter().max_by_key(area))
+            }
             Resolution::Exact(w, h) => modes.iter().find(|m| m.info().resolution() == (w, h)),
         };
         if let Some(m) = pick {
@@ -103,4 +121,27 @@ impl Display {
             });
         }
     }
+}
+
+/// The preferred timing from the display's EDID, i.e. the panel's native mode.
+fn native_resolution(handle: Handle) -> Option<(usize, usize)> {
+    let edid = open_shared::<EdidActive>(handle)
+        .ok()
+        .and_then(|e| e.edid().map(<[u8]>::to_vec))
+        .or_else(|| open_shared::<EdidDiscovered>(handle).ok().and_then(|e| e.edid().map(<[u8]>::to_vec)))?;
+    parse_edid(&edid)
+}
+
+fn parse_edid(e: &[u8]) -> Option<(usize, usize)> {
+    const HEADER: [u8; 8] = [0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0];
+    if e.len() < 128 || e[..8] != HEADER {
+        return None;
+    }
+    let d = &e[54..72];
+    if d[0] == 0 && d[1] == 0 {
+        return None;
+    }
+    let w = d[2] as usize | ((d[4] as usize & 0xF0) << 4);
+    let h = d[5] as usize | ((d[7] as usize & 0xF0) << 4);
+    (w > 0 && h > 0).then_some((w, h))
 }
