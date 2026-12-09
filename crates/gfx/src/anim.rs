@@ -30,6 +30,11 @@ impl Spring {
         self.velocity = 0.0;
     }
 
+    /// Jumps to the target.
+    pub fn finish(&mut self) {
+        self.snap(self.target);
+    }
+
     pub fn step(&mut self, dt: f32) {
         if self.settled() {
             self.value = self.target;

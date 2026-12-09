@@ -198,6 +198,9 @@ pub struct Config {
     pub theme: Theme,
     /// Put icons on app-style tiles; by default they are drawn bare, rEFInd style.
     pub icon_backdrop: bool,
+    /// Instead of fading out, leave the loading screen up with its bar this far
+    /// along, for a boot splash that draws the same screen to carry on from.
+    pub handoff: Option<f32>,
 }
 
 impl Default for Config {
@@ -211,6 +214,7 @@ impl Default for Config {
             scale: None,
             theme: Theme::default(),
             icon_backdrop: false,
+            handoff: None,
         }
     }
 }
@@ -408,6 +412,10 @@ struct Boot {
 const INTRO: f32 = 0.9;
 const BOOT_GLIDE: f32 = 0.45;
 const BOOT_FADE: f32 = 0.35;
+/// How far along the bar is when openboot hands off to a splash screen.
+pub const HANDOFF: f32 = 0.15;
+/// When every part of the loading screen has finished appearing.
+const BOOT_SETTLE: f32 = 0.5;
 const LABEL_IN: f32 = 0.22;
 const LABEL_OUT: f32 = 0.12;
 const NOTICE: f32 = 5.0;
@@ -1069,22 +1077,7 @@ impl Ui {
     pub fn update(&mut self, now: f32) -> Option<Action> {
         let dt = (now - self.now).clamp(0.0, 0.1);
         self.now = now;
-        for s in self
-            .focus
-            .iter_mut()
-            .chain(self.tool_focus.iter_mut())
-            .chain([
-                &mut self.ring_x,
-                &mut self.scroll,
-                &mut self.entries_active,
-                &mut self.progress_shown,
-                &mut self.sub_open,
-                &mut self.sub_y,
-                &mut self.sub_scroll,
-            ])
-        {
-            s.step(dt);
-        }
+        self.springs().for_each(|s| s.step(dt));
 
         if let Phase::Intro { start } = self.phase
             && now - start >= INTRO
@@ -1093,6 +1086,9 @@ impl Ui {
         }
         if let Phase::Booting(b) = self.phase {
             self.progress_shown.set(b.progress);
+            if self.handoff_settled(&b) {
+                self.springs().for_each(Spring::finish);
+            }
         }
         if self
             .notice
@@ -1151,36 +1147,68 @@ impl Ui {
         });
     }
 
+    /// How far along the bar is once loading finishes.
+    fn loaded_progress(&self) -> f32 {
+        self.cfg.handoff.map_or(1.0, |h| h.clamp(0.0, 1.0))
+    }
+
     pub fn set_progress(&mut self, p: f32) {
+        let end = self.loaded_progress();
         if let Phase::Booting(b) = &mut self.phase {
-            b.progress = p.clamp(0.0, 1.0);
+            b.progress = p.clamp(0.0, 1.0) * end;
         }
     }
 
     pub fn finish_loading(&mut self) {
+        let end = self.loaded_progress();
         if let Phase::Booting(b) = &mut self.phase {
-            b.progress = 1.0;
+            b.progress = end;
             b.loaded_at.get_or_insert(self.now);
         }
     }
 
-    /// True once the hand-off animation has fully faded out.
+    /// True once the hand-off animation has finished: faded out, or with
+    /// `handoff`, settled on its last frame.
     pub fn ready_to_launch(&self) -> bool {
-        match self.phase {
-            Phase::Booting(b) => match self.fade_out_start(&b) {
-                Some(t) => !self.cfg.animations || self.now - t >= BOOT_FADE,
-                None => false,
-            },
-            _ => false,
+        let Phase::Booting(b) = self.phase else {
+            return false;
+        };
+        if self.cfg.handoff.is_some() {
+            return self.handoff_settled(&b);
         }
+        match self.fade_out_start(&b) {
+            Some(t) => !self.cfg.animations || self.now - t >= BOOT_FADE,
+            None => false,
+        }
+    }
+
+    /// With `handoff`, the loading screen has reached its last frame; springs
+    /// still moving are jumped to their targets so the frame is exact.
+    fn handoff_settled(&self, b: &Boot) -> bool {
+        self.cfg.handoff.is_some() && b.loaded_at.is_some() && self.now - b.start >= BOOT_SETTLE
+    }
+
+    fn springs(&mut self) -> impl Iterator<Item = &mut Spring> {
+        self.focus
+            .iter_mut()
+            .chain(self.tool_focus.iter_mut())
+            .chain([
+                &mut self.ring_x,
+                &mut self.scroll,
+                &mut self.entries_active,
+                &mut self.progress_shown,
+                &mut self.sub_open,
+                &mut self.sub_y,
+                &mut self.sub_scroll,
+            ])
     }
 
     fn fade_out_start(&self, b: &Boot) -> Option<f32> {
         let loaded = b.loaded_at?;
-        if !self.cfg.animations {
+        if !self.cfg.animations || self.cfg.handoff.is_some() {
             return Some(loaded);
         }
-        let shown_full = self.progress_shown.value > 0.98;
+        let shown_full = self.progress_shown.value > self.loaded_progress() - 0.02;
         shown_full.then(|| loaded.max(b.start + BOOT_GLIDE))
     }
 
@@ -1194,6 +1222,7 @@ impl Ui {
     fn global_fade(&self) -> f32 {
         match self.phase {
             Phase::Intro { start } => ease_out_cubic(progress(self.now, start, 0.35)),
+            Phase::Booting(_) if self.cfg.handoff.is_some() => 1.0,
             Phase::Booting(b) => match self.fade_out_start(&b) {
                 Some(t) if self.cfg.animations => {
                     1.0 - ease_in_out_cubic(progress(self.now, t, BOOT_FADE))

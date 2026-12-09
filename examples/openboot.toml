@@ -26,6 +26,9 @@ icons = "icons"
 icon_backdrop = false  # true puts icons on app-style tiles
 # background = "background.png"
 background_dim = 0.35  # darken the background image, 0.0 to 1.0
+# Leave the loading screen up while the OS starts, for openboot's Plymouth
+# theme (openboot-splash) to carry on from, instead of fading to black.
+splash = false
 
 [scan]
 sources = ["bls", "uki", "loaders", "kernels", "fallback"]

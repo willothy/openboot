@@ -53,6 +53,9 @@ pub struct Display {
     pub background: Option<String>,
     /// Darkening applied to the background image, 0.0 to 1.0.
     pub background_dim: f32,
+    /// Leave the loading screen up while the OS starts, for openboot's
+    /// Plymouth theme to carry on from.
+    pub splash: bool,
 }
 
 #[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
@@ -121,6 +124,7 @@ impl Default for Display {
             icon_backdrop: false,
             background: None,
             background_dim: 0.35,
+            splash: false,
         }
     }
 }
@@ -193,6 +197,7 @@ impl Config {
             scale: self.display.scale,
             theme,
             icon_backdrop: self.display.icon_backdrop,
+            handoff: self.display.splash.then_some(ui::HANDOFF),
             ..ui::Config::default()
         }
     }
