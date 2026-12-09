@@ -13,6 +13,7 @@ mod fs;
 mod input;
 mod launch;
 mod logger;
+mod pointer;
 mod sbat;
 mod scan;
 mod secureboot;
@@ -253,7 +254,7 @@ fn text_fallback(
     }
     let mut choice = default;
     if cfg.timeout != 0 {
-        input::wait(Duration::from_secs(cfg.timeout.max(1) as u64));
+        input::wait(Duration::from_secs(cfg.timeout.max(1) as u64), &[]);
     }
     if let Some(ui::Input::Char(c @ '1'..='9')) = input::poll() {
         choice = (c as usize - '1' as usize).min(found.entries.len() - 1);
@@ -269,6 +270,8 @@ struct App {
     clock_enabled: bool,
     last_tick: u64,
     slow_frames: u32,
+    pointers: pointer::Pointers,
+    pointer_events: Vec<uefi::Event>,
 }
 
 impl App {
@@ -342,9 +345,13 @@ impl App {
         if cfg.display.clock {
             ui.set_clock(system::clock_text().unwrap_or_default());
         }
+        let pointers = pointer::Pointers::open(w, h);
+        let pointer_events = pointers.events();
         Self {
             display,
             ui,
+            pointers,
+            pointer_events,
             clock_enabled: cfg.display.clock,
             last_tick: clock.micros(),
             slow_frames: 0,
@@ -383,9 +390,16 @@ impl App {
     fn run(&mut self, found: &Found, groups: &[Vec<usize>], cfg: &Config, origin: &Origin) -> ! {
         loop {
             let started = self.clock.micros();
-            let mut action = None;
+            let mut inputs = Vec::new();
             while let Some(i) = input::poll() {
-                log::debug!("input {i:?}");
+                inputs.push(i);
+            }
+            self.pointers.poll(&mut inputs);
+            let mut action = None;
+            for i in inputs {
+                if !matches!(i, ui::Input::Pointer { .. }) {
+                    log::debug!("input {i:?}");
+                }
                 action = action.or(self.ui.handle(i));
             }
             action = action.or(self.frame());
@@ -401,7 +415,7 @@ impl App {
             if self.ui.is_animating() {
                 self.pace(started);
             } else {
-                input::wait(Duration::from_millis(250));
+                input::wait(Duration::from_millis(250), &self.pointer_events);
             }
         }
     }

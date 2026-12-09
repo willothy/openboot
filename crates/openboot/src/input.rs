@@ -37,8 +37,8 @@ fn map(key: Key) -> Option<Input> {
     })
 }
 
-/// Sleeps until a key is pressed or `timeout` elapses.
-pub fn wait(timeout: Duration) {
+/// Sleeps until a key is pressed, one of `also` is signalled, or `timeout` elapses.
+pub fn wait(timeout: Duration, also: &[uefi::Event]) {
     let Ok(key) = system::with_stdin(|s| s.wait_for_key_event()) else {
         boot::stall(timeout);
         return;
@@ -51,7 +51,9 @@ pub fn wait(timeout: Duration) {
     };
     if boot::set_timer(&timer, TimerTrigger::Relative(timeout)).is_ok() {
         // SAFETY: the clone is only used for this wait and `timer` is closed after it.
-        let events = [key, unsafe { timer.unsafe_clone() }];
+        let mut events = alloc::vec![key, unsafe { timer.unsafe_clone() }];
+        // SAFETY: the pointers' wait events outlive this call.
+        events.extend(also.iter().map(|e| unsafe { e.unsafe_clone() }));
         let _ = boot::wait_for_event(&events);
     }
     let _ = boot::close_event(timer);
