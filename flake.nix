@@ -1,0 +1,20 @@
+{
+  description = "openboot: a modern graphical UEFI boot manager";
+
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+
+  outputs = { nixpkgs, ... }:
+    let
+      systems = [ "x86_64-linux" "aarch64-linux" ];
+      forAll = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
+    in
+    {
+      devShells = forAll (pkgs: {
+        default = pkgs.mkShell {
+          packages = [ pkgs.rustup pkgs.qemu ];
+          OVMF_CODE = "${pkgs.OVMF.fd}/FV/OVMF_CODE.fd";
+          OVMF_VARS = "${pkgs.OVMF.fd}/FV/OVMF_VARS.fd";
+        };
+      });
+    };
+}
