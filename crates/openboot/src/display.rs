@@ -50,13 +50,11 @@ impl Display {
             }
             Resolution::Exact(w, h) => modes.iter().find(|m| m.info().resolution() == (w, h)),
         };
-        if let Some(m) = pick {
-            if m.info().resolution() != current {
-                if let Err(e) = gop.set_mode(m) {
+        if let Some(m) = pick
+            && m.info().resolution() != current
+                && let Err(e) = gop.set_mode(m) {
                     log::warn!("set_mode {:?}: {:?}", m.info().resolution(), e.status());
                 }
-            }
-        }
         let info = gop.current_mode_info();
         let (width, height) = info.resolution();
         let mode = gop.modes().position(|m| m.info().resolution() == (width, height)).unwrap_or(0) as u32;
