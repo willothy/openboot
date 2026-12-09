@@ -445,8 +445,9 @@ fn loader_identity(dir: &str, file: &str) -> (String, String) {
 fn guess_os(s: &str) -> String {
     let l = s.to_ascii_lowercase();
     for id in [
-        "arch", "debian", "ubuntu", "fedora", "nixos", "gentoo", "manjaro", "opensuse", "pop", "mint", "void",
-        "alpine", "endeavouros", "cachyos", "windows",
+        "kubuntu", "arch", "debian", "ubuntu", "fedora", "nixos", "gentoo", "manjaro", "opensuse", "pop", "mint",
+        "void", "alpine", "endeavouros", "cachyos", "windows", "centos", "kali", "elementary", "deepin", "zorin",
+        "solus", "antergos", "parabola", "android", "freebsd", "openbsd",
     ] {
         if l.contains(id) {
             return String::from(id);
