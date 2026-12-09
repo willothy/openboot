@@ -144,19 +144,15 @@ fn main() {
     std::fs::create_dir_all(&out).expect("create out dir");
 
     let entries = vec![
-        entry("arch", "Arch Linux", "vmlinuz-linux · ESP"),
-        entry(
-            "windows",
-            "Windows Boot Manager",
-            "\\EFI\\Microsoft\\Boot\\bootmgfw.efi",
-        ),
+        entry("arch", "Arch Linux", "Linux kernel"),
+        entry("windows", "Windows Boot Manager", "Windows Boot Manager"),
         entry(
             "nixos",
             "NixOS",
-            "Generation 42 NixOS 26.05 (Linux 6.18.67), built on 2026-12-08",
+            "Generation 42 · Linux 6.18.67 · 2026-12-30",
         ),
-        entry("fedora", "Fedora Linux 43", "shimx64.efi · Fedora"),
-        entry("shell", "UEFI Shell", "\\EFI\\tools\\shellx64.efi"),
+        entry("fedora", "Fedora Linux 43", "GRUB via shim · Fedora"),
+        entry("shell", "UEFI Shell", "Command line"),
     ];
     let tools = [Tool::Firmware, Tool::Restart, Tool::Shutdown];
     let logo = Image::decode_png(&logo_png()).expect("logo png");
