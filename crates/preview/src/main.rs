@@ -9,6 +9,7 @@ use std::time::Instant;
 
 use openboot_gfx::catalog;
 use openboot_gfx::text::Typography;
+use openboot_gfx::image::Image;
 use openboot_gfx::ui::{Config, Entry, Input, Tool, Ui};
 use openboot_gfx::Canvas;
 
@@ -20,7 +21,60 @@ fn entry(id: &str, title: &str, subtitle: &str) -> Entry {
         title: title.into(),
         subtitle: subtitle.into(),
         icon: catalog::icon(id, title),
+        image: None,
     }
+}
+
+fn encode_png(w: u32, h: u32, rgba: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut enc = png::Encoder::new(&mut out, w, h);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.write_header().unwrap().write_image_data(rgba).unwrap();
+    out
+}
+
+/// A transparent "logo": a ring with a dot, like a typical rEFInd os_*.png.
+fn logo_png() -> Vec<u8> {
+    let n = 128u32;
+    let mut px = vec![0u8; (n * n * 4) as usize];
+    for y in 0..n {
+        for x in 0..n {
+            let (dx, dy) = (x as f32 - 63.5, y as f32 - 63.5);
+            let d = (dx * dx + dy * dy).sqrt();
+            let ring = (1.0 - ((d - 44.0).abs() - 8.0).clamp(0.0, 1.0)) * 255.0;
+            let dot = (1.0 - (d - 16.0).clamp(0.0, 1.0)) * 255.0;
+            let a = ring.max(dot) as u8;
+            let i = ((y * n + x) * 4) as usize;
+            px[i..i + 4].copy_from_slice(&[120, 200, 255, a]);
+        }
+    }
+    encode_png(n, n, &px)
+}
+
+/// Opaque full-bleed artwork.
+fn art_png() -> Vec<u8> {
+    let n = 256u32;
+    let mut px = vec![0u8; (n * n * 4) as usize];
+    for y in 0..n {
+        for x in 0..n {
+            let i = ((y * n + x) * 4) as usize;
+            let stripe = if (x + y) / 32 % 2 == 0 { 40 } else { 0 };
+            px[i..i + 4].copy_from_slice(&[(230 - y / 3) as u8, (90 + x / 4 + stripe) as u8, (60 + y / 2) as u8, 255]);
+        }
+    }
+    encode_png(n, n, &px)
+}
+
+fn wallpaper_png(w: u32, h: u32) -> Vec<u8> {
+    let mut px = vec![0u8; (w * h * 4) as usize];
+    for y in 0..h {
+        for x in 0..w {
+            let i = ((y * w + x) * 4) as usize;
+            px[i..i + 4].copy_from_slice(&[(x * 90 / w) as u8 + 20, (y * 120 / h) as u8 + 40, 110, 255]);
+        }
+    }
+    encode_png(w, h, &px)
 }
 
 fn save(canvas: &Canvas, path: &Path) {
@@ -75,9 +129,14 @@ fn main() {
         entry("shell", "UEFI Shell", "\\EFI\\tools\\shellx64.efi"),
     ];
     let tools = vec![Tool::Firmware, Tool::Restart, Tool::Shutdown];
+    let logo = Image::decode_png(&logo_png()).expect("logo png");
+    let art = Image::decode_png(&art_png()).expect("art png");
+    let mut entries = entries;
+    entries[2].image = Some(logo.clone());
+    entries[3].image = Some(art.clone());
     let typo = Typography::new(REGULAR, SEMIBOLD).expect("fonts");
     let t0 = Instant::now();
-    let mut ui = Ui::new(w, h, typo, entries, tools, Config::default(), 0.0);
+    let mut ui = Ui::new(w, h, typo, entries.clone(), tools.iter().map(|&t| t.into()).collect(), Config::default(), 0.0);
     ui.set_clock("Tue 8 Dec  23:41".into());
     eprintln!("init {w}x{h}: {:?}", t0.elapsed());
     let mut sim = Sim { ui, now: 0.0, frames: 0, painted: 0 };
@@ -126,5 +185,17 @@ fn main() {
         sim.run_until(sim.now + 1.0 / 60.0);
     }
     eprintln!("handoff fade finished {:.2}s after load", sim.now - start);
+
+    let mut cfg = Config::default();
+    cfg.icon_backdrop = false;
+    cfg.theme.wallpaper = Some(Image::decode_png(&wallpaper_png(640, 360)).expect("wallpaper png"));
+    for e in &mut entries {
+        e.image.get_or_insert_with(|| logo.clone());
+    }
+    let typo = Typography::new(REGULAR, SEMIBOLD).expect("fonts");
+    let mut bare = Sim { ui: Ui::new(w, h, typo, entries, tools.iter().map(|&t| t.into()).collect(), cfg, 0.0), now: 0.0, frames: 0, painted: 0 };
+    bare.ui.handle(Input::Right);
+    bare.run_until(1.5);
+    shot(&bare, "08-bare-wallpaper");
     eprintln!("wrote PNGs to {}", out.display());
 }
