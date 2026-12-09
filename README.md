@@ -17,6 +17,13 @@ zero-config dual boot) and pairs it with a smooth, resolution-independent UI.
   Windows, macOS, UEFI shells, and EFI-stub kernels with automatic
   initrd/microcode detection, `refind_linux.conf` support and fstab root
   detection.
+- **PNG artwork.** Icons per entry, tool icons and a background image, found
+  the way rEFInd finds them, so existing rEFInd themes work. Images are scaled
+  with proper filtering, and transparent icons sit on a tile or are drawn bare.
+- **Secure Boot.** Signed with your keys or started by shim. Under shim, loaders
+  and kernels signed with a MOK or vendor key are verified by shim; everything
+  else goes through the firmware's own checks. Ships an SBAT section, and shows
+  the Secure Boot state in the header.
 - **rEFInd-style extras.** Loads drivers from `drivers/` and `drivers_x64/`,
   remembers the last entry in NVRAM, and offers reboot into firmware setup,
   restart and shutdown.
@@ -34,15 +41,23 @@ zero-config dual boot) and pairs it with a smooth, resolution-independent UI.
 ## Hacking
 
 ```sh
-nix develop                       # rustup, qemu, and OVMF paths (or set OVMF_CODE/OVMF_VARS)
-cargo test                        # host tests for the renderer
-cargo run -p openboot-preview     # writes PNG frames to target/preview
-cargo xtask run --demo            # boot in QEMU with some fake loaders
-cargo xtask run --kernel /path/to/bzImage --initrd /path/to/initrd
-cargo xtask build --release       # target/x86_64-unknown-uefi/release/openboot.efi
+nix develop          # rustup, just, qemu, OVMF and the Secure Boot tools
+just                 # list recipes
+just test            # host tests for the renderer
+just preview         # render UI frames to PNG in target/preview, no VM needed
+just vm-demo         # boot a GPT disk image in QEMU with fake loaders and sample icons
+just vm-demo --res 2560x1440   # default 1920x1080; `max` for 4K
+just vm-kernel /boot/vmlinuz /boot/initrd.img
+just vm-sb           # Secure Boot on, test keys enrolled, plus an unsigned loader
+just vm-shim         # Secure Boot through shim with MOK-signed loaders
+just log             # follow target/debugcon.log
+just release         # target/x86_64-unknown-uefi/release/openboot.efi
 ```
 
-`cargo xtask run` logs to `target/debugcon.log`.
+Without Nix, install qemu, OVMF, gptfdisk, dosfstools and mtools and set
+`OVMF_CODE`/`OVMF_VARS` if OVMF is not in a standard location. The Secure Boot
+recipes also need openssl, sbsigntool and virt-firmware, plus `OVMF_SB_CODE`,
+`OVMF_SB_VARS` (a Secure Boot OVMF build) and `SHIM_EFI` (an unsigned shim).
 
 ## Installing
 
@@ -53,9 +68,34 @@ optional `openboot.toml`, then add a boot entry:
 efibootmgr --create --disk /dev/nvme0n1 --part 1 --label openboot --loader '\EFI\openboot\openboot.efi'
 ```
 
-Secure Boot: sign `openboot.efi` with your own keys or chain it from shim.
-Images are loaded through the firmware's `LoadImage`, so the normal
-verification policy applies to everything openboot starts.
+### Secure Boot
+
+Either sign openboot with a key in `db`:
+
+```sh
+sbsign --key db.key --cert db.crt --output openboot.efi openboot.efi
+```
+
+or put it behind shim, as `grubx64.efi` next to a signed `shimx64.efi`, and
+enroll the key you sign it with as a MOK (`mokutil --import mok.der`). When
+started by shim, openboot has shim verify each loader or kernel and accepts it
+if either shim or the firmware does, so MOK-signed kernels and distribution
+loaders boot. Images neither trusts are refused with a clear message. Drivers
+in `drivers/` must be signed as well.
+
+## Icons
+
+Icons are looked up in this order:
+
+1. `icon = "path.png"` on a manual `[[entry]]`
+2. a PNG beside the loader: `\EFI\fedora\grubx64.png`, `\vmlinuz-linux.png`
+3. `os_<id>.png` or `<id>.png` in the icon directory (`icons/` next to
+   openboot by default), with rEFInd's aliases such as `os_win.png`
+4. a generated monogram tile
+
+Tools use `func_reset.png`, `func_shutdown.png` and `func_firmware.png`.
+`[display] background` sets a wallpaper. Copying a rEFInd theme's `icons/`
+directory works as is.
 
 ## Configuration
 
