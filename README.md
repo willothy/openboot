@@ -24,6 +24,12 @@ zero-config dual boot) and pairs it with a smooth, resolution-independent UI.
   and kernels signed with a MOK or vendor key are verified by shim; everything
   else goes through the firmware's own checks. Ships an SBAT section, and shows
   the Secure Boot state in the header.
+- **Generations and kernel versions in a submenu.** Entries of one family (a
+  BLS `sort-key`, a UKI's os-release `ID`) share one tile that boots the
+  newest; Tab, F2 or Insert lists the rest, such as every NixOS generation and
+  specialisation.
+- **NixOS module.** `boot.loader.openboot` installs openboot and writes boot
+  entries for each generation, or sits on top of lanzaboote for Secure Boot.
 - **rEFInd-style extras.** Loads drivers from `drivers/` and `drivers_x64/`,
   remembers the last entry in NVRAM, and offers reboot into firmware setup,
   restart and shutdown.
@@ -34,8 +40,10 @@ zero-config dual boot) and pairs it with a smooth, resolution-independent UI.
 | --- | --- |
 | `crates/gfx` | `no_std` renderer and UI: canvas, SDF masks, text, springs, the menu scene |
 | `crates/openboot` | The UEFI application: scanning, config, display, input, launching |
+| `crates/install` | `openboot-install`, which the NixOS module runs to install openboot and generation entries |
 | `crates/preview` | Renders UI frames to PNG on the host, for design work without a VM |
 | `xtask` | Build, assemble an ESP, and boot it in QEMU |
+| `nix` | Packages, the NixOS module and its VM test |
 | `examples/openboot.toml` | Documented configuration |
 
 ## Hacking
@@ -50,6 +58,7 @@ just vm-demo --res 2560x1440   # default 1920x1080; `max` for 4K
 just vm-kernel /boot/vmlinuz /boot/initrd.img
 just vm-sb           # Secure Boot on, test keys enrolled, plus an unsigned loader
 just vm-shim         # Secure Boot through shim with MOK-signed loaders
+just nixos-test      # build a NixOS disk image with the module and boot it through openboot
 just log             # follow target/debugcon.log
 just release         # target/x86_64-unknown-uefi/release/openboot.efi
 ```
@@ -67,6 +76,45 @@ optional `openboot.toml`, then add a boot entry:
 ```sh
 efibootmgr --create --disk /dev/nvme0n1 --part 1 --label openboot --loader '\EFI\openboot\openboot.efi'
 ```
+
+### NixOS
+
+```nix
+{
+  inputs.openboot.url = "github:willothy/openboot";
+
+  outputs = { nixpkgs, openboot, ... }: {
+    nixosConfigurations.host = nixpkgs.lib.nixosSystem {
+      modules = [
+        openboot.nixosModules.default
+        {
+          boot.loader.systemd-boot.enable = false;
+          boot.loader.openboot = {
+            enable = true;
+            configurationLimit = 50;
+            settings.display.accent = "#cba6f7";      # anything from openboot.toml
+            extraFiles."background.png" = ./background.png;
+          };
+          boot.loader.efi.canTouchEfiVariables = true;
+        }
+      ];
+    };
+  };
+}
+```
+
+On every `nixos-rebuild boot|switch`, openboot is installed to
+`\EFI\openboot` and registered first in the boot order, and each generation and
+specialisation gets a BLS entry (named and formatted like systemd-boot's, so
+switching from systemd-boot is clean). They appear as one NixOS tile with the
+generations in its submenu. `boot.loader.timeout` sets the countdown.
+
+**With lanzaboote (Secure Boot):** keep `boot.lanzaboote` enabled and add
+`boot.loader.openboot.enable = true`. Lanzaboote keeps building and signing a
+UKI per generation; openboot is installed after it, signed with the same keys
+(`boot.lanzaboote.privateKeyFile`/`publicKeyFile`), and boots those UKIs
+directly, grouped into one tile. The systemd-boot that lanzaboote also installs
+is hidden from the menu.
 
 ### Secure Boot
 
