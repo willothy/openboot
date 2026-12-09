@@ -298,7 +298,12 @@ impl VolumeScan<'_> {
         log::info!("  {title} -> {path}");
         self.out.push(BootEntry {
             id: file_name(&path).to_ascii_lowercase(),
-            subtitle: format!("{detail} · {}", self.label()),
+            // The volume only matters when it isn't the one openboot runs from.
+            subtitle: if self.vol.handle == self.origin.device {
+                detail.to_string()
+            } else {
+                format!("{detail} · {}", self.label())
+            },
             title,
             os,
             device: self.vol.handle,
@@ -319,6 +324,7 @@ impl VolumeScan<'_> {
             os: String,
             path: String,
             opts: Option<String>,
+            sort: String,
             id: String,
             family: String,
             version: Option<String>,
@@ -359,10 +365,13 @@ impl VolumeScan<'_> {
                 None => (title, bls.version.clone()),
             };
             let detail = match &version {
-                Some(v) if v.starts_with("Generation") => v.clone(),
-                Some(v) => format!("Linux {v}"),
-                None => file_name(&path).to_string(),
+                Some(v) if v.starts_with("Generation") => generation_detail(v),
+                Some(v) => format!("Linux {}", trim_arch(v)),
+                None => kernel_detail(file_name(&path)),
             };
+            let sort = version
+                .clone()
+                .unwrap_or_else(|| file_name(&path).to_string());
             let os = match (guess_os(&title), &bls.sort_key) {
                 (g, Some(k)) if g == "linux" => k.clone(),
                 (g, _) => g,
@@ -375,12 +384,13 @@ impl VolumeScan<'_> {
                 os,
                 path,
                 opts,
+                sort,
                 id: f.name.to_ascii_lowercase(),
                 family,
                 version,
             });
         }
-        found.sort_by(|a, b| version_cmp(&b.detail, &a.detail));
+        found.sort_by(|a, b| version_cmp(&b.sort, &a.sort));
         for f in found {
             if let Some(e) = self.push(f.title, &f.detail, f.os, f.path, f.opts) {
                 e.id = f.id;
@@ -421,10 +431,19 @@ impl VolumeScan<'_> {
                 g if g == "linux" => id.clone(),
                 g => g,
             };
-            let detail = match &r.version_id {
-                Some(v) if v.starts_with("Generation") => v.clone(),
-                Some(v) => format!("Unified kernel image · {v}"),
-                None => String::from("Unified kernel image"),
+            let uname = pe_section(self.vol, &path, ".uname")
+                .map(|b| {
+                    String::from_utf8_lossy(&b)
+                        .trim_end_matches('\0')
+                        .trim()
+                        .to_string()
+                })
+                .filter(|u| !u.is_empty());
+            let detail = match (&r.version_id, uname) {
+                (Some(v), _) if v.starts_with("Generation") => generation_detail(v),
+                (_, Some(u)) => format!("Linux {}", trim_arch(&u)),
+                (Some(v), None) => format!("Version {v}"),
+                (None, None) => String::from("Unified kernel image"),
             };
             if let Some(e) = self.push(title, &detail, os, path, None) {
                 e.family = Some(id);
@@ -488,7 +507,11 @@ impl VolumeScan<'_> {
                     continue;
                 }
                 let (title, os) = loader_identity(&d.name, name);
-                self.push(title, name, os, join(&dir, name), None);
+                let has_grub = files
+                    .iter()
+                    .any(|n| n.to_ascii_lowercase().starts_with("grub"));
+                let detail = loader_detail(name, has_grub);
+                self.push(title, &detail, os, join(&dir, name), None);
             }
         }
     }
@@ -498,7 +521,7 @@ impl VolumeScan<'_> {
         if self.vol.exists(p)
             && let Some(e) = self.push(
                 String::from("macOS"),
-                "boot.efi",
+                "Apple boot loader",
                 String::from("macos"),
                 p.to_string(),
                 None,
@@ -516,10 +539,9 @@ impl VolumeScan<'_> {
         ];
         for p in candidates {
             if self.vol.exists(&p) {
-                let name = file_name(&p).to_string();
                 if let Some(e) = self.push(
                     String::from("UEFI Shell"),
-                    &name,
+                    "Command line",
                     String::from("shell"),
                     p,
                     None,
@@ -610,6 +632,54 @@ impl VolumeScan<'_> {
             None,
         );
     }
+}
+
+/// `Generation 42 · Linux 6.18.67 · 2026-12-08`, from NixOS's or lanzaboote's label.
+fn generation_detail(v: &str) -> String {
+    match version_columns(v) {
+        (name, Some(details)) => format!("{name} · {details}"),
+        (name, None) => name,
+    }
+}
+
+/// Drops the architecture suffix distributions add to kernel versions, e.g. `.x86_64`.
+fn trim_arch(v: &str) -> &str {
+    [".x86_64", ".aarch64", "-x86_64", "-aarch64"]
+        .iter()
+        .find_map(|a| v.strip_suffix(a))
+        .unwrap_or(v)
+}
+
+/// A kernel named by its file: `vmlinuz-linux-lts` is `Linux kernel (linux-lts)`,
+/// `vmlinuz-6.12.4-200.fc43.x86_64` is `Linux 6.12.4-200.fc43`.
+fn kernel_detail(file: &str) -> String {
+    let stem = file.strip_suffix(".efi").unwrap_or(file);
+    match stem
+        .strip_prefix("vmlinuz-")
+        .or_else(|| stem.strip_prefix("vmlinuz"))
+    {
+        Some("" | "linux") => String::from("Linux kernel"),
+        Some(v) if v.starts_with(|c: char| c.is_ascii_digit()) => format!("Linux {}", trim_arch(v)),
+        Some(flavour) => format!("Linux kernel ({})", flavour.trim_start_matches('-')),
+        None => file.to_string(),
+    }
+}
+
+/// What a loader is, rather than its file name.
+fn loader_detail(file: &str, has_grub: bool) -> String {
+    let l = file.to_ascii_lowercase();
+    let what = if l.starts_with("grub") {
+        "GRUB"
+    } else if l.starts_with("shim") {
+        if has_grub { "GRUB via shim" } else { "Shim" }
+    } else if l.starts_with("systemd-boot") || l.starts_with("refind") {
+        "Boot manager"
+    } else if l == "bootmgfw.efi" {
+        "Windows Boot Manager"
+    } else {
+        return file.to_string();
+    };
+    String::from(what)
 }
 
 fn display_label(label: &str) -> String {
