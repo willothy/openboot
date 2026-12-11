@@ -255,14 +255,6 @@ in
         ""
         "${config.boot.plymouth.package}/bin/plymouth quit --retain-splash"
       ];
-      # A driver that leaves simpledrm bound (nvidia without fbdev) would
-      # otherwise give compositors a phantom second monitor. Taking it off
-      # seat0 hides it from them and from logind; Plymouth ignores seats.
-      services.udev.packages = mkIf cfg.plymouth.simpledrm [
-        (pkgs.writeTextDir "lib/udev/rules.d/72-openboot-simpledrm.rules" ''
-          SUBSYSTEM=="drm", KERNEL=="card[0-9]*", KERNELS=="simple-framebuffer.0", TAG-="seat", TAG-="master-of-seat", ENV{ID_SEAT}="openboot-splash"
-        '')
-      ];
     })
 
     (mkIf (!withLanzaboote) {
