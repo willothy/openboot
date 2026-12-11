@@ -141,10 +141,7 @@ in
         default = true;
         description = ''
           Start Plymouth on the firmware's framebuffer, before the GPU's
-          driver loads, so the bar keeps moving while it does. Plymouth is
-          patched to stay there for as long as the driver leaves it in place,
-          rather than switching to the driver and blanking the screen with a
-          modeset.
+          driver loads, so the bar keeps moving while it does.
         '';
       };
     };
@@ -236,18 +233,11 @@ in
       boot.loader.openboot.settings.display.splash = true;
       boot.plymouth = {
         enable = true;
-        package = mkIf cfg.plymouth.simpledrm (
-          lib.mkDefault (
-            pkgs.plymouth.overrideAttrs (old: {
-              patches = (old.patches or [ ]) ++ [ ./plymouth-keep-simpledrm.patch ];
-            })
-          )
-        );
         theme = "openboot";
         themePackages = [ splashTheme ];
         extraConfig = ''
           DeviceScale=1
-          ${lib.optionalString cfg.plymouth.simpledrm "UseSimpledrm=1\nKeepSimpledrm=1"}
+          ${lib.optionalString cfg.plymouth.simpledrm "UseSimpledrm=1"}
         '';
       };
       # Leave the last frame up until the display manager draws over it.

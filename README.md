@@ -140,11 +140,7 @@ Instead of fading to black, openboot leaves its loading screen up, and a
 Plymouth theme rendered by openboot's own renderer, at that resolution and
 with your settings, starts on exactly that frame and keeps filling the bar
 until the display manager takes over. Plymouth starts on the firmware's
-framebuffer, so the bar keeps moving while the GPU driver loads, and stays
-there for as long as the driver leaves it in place: switching to the driver
-would mean a modeset, which blanks the screen. nvidia's driver only leaves it
-in place without its own framebuffer console, so with nvidia also set
-`hardware.nvidia.moduleParams.nvidia-drm.fbdev = 0`.
+framebuffer, so the bar keeps moving while the GPU driver loads.
 
 ### Secure Boot
 
