@@ -33,8 +33,6 @@ let
   splashSize =
     if cfg.plymouth.resolution != null then cfg.plymouth.resolution
     else cfg.settings.display.resolution or null;
-  keepFirmwareFramebuffer = cfg.plymouth.simpledrm && cfg.plymouth.keepFirmwareFramebuffer;
-
   splashTheme = pkgs.runCommand "openboot-plymouth-theme" { } ''
     ${lib.getExe cfg.plymouth.package} \
       --out $out/share/plymouth/themes/openboot \
@@ -143,20 +141,10 @@ in
         default = true;
         description = ''
           Start Plymouth on the firmware's framebuffer, before the GPU's
-          driver loads, so the bar keeps moving while it does.
-        '';
-      };
-
-      keepFirmwareFramebuffer = mkOption {
-        type = types.bool;
-        default = false;
-        description = ''
-          Patch Plymouth to stay on the firmware's framebuffer for as long as
-          the GPU driver leaves it in place, rather than switching to the
-          driver and blanking the screen with a modeset, and hide that
-          framebuffer from compositors so it doesn't show up as a second
-          monitor. Only useful with a driver that leaves it in place, such as
-          nvidia with `nvidia-drm.fbdev=0`.
+          driver loads, so the bar keeps moving while it does. Plymouth is
+          patched to stay there for as long as the driver leaves it in place,
+          rather than switching to the driver and blanking the screen with a
+          modeset.
         '';
       };
     };
@@ -248,7 +236,7 @@ in
       boot.loader.openboot.settings.display.splash = true;
       boot.plymouth = {
         enable = true;
-        package = mkIf keepFirmwareFramebuffer (
+        package = mkIf cfg.plymouth.simpledrm (
           lib.mkDefault (
             pkgs.plymouth.overrideAttrs (old: {
               patches = (old.patches or [ ]) ++ [ ./plymouth-keep-simpledrm.patch ];
@@ -259,8 +247,7 @@ in
         themePackages = [ splashTheme ];
         extraConfig = ''
           DeviceScale=1
-          ${lib.optionalString cfg.plymouth.simpledrm "UseSimpledrm=1"}
-          ${lib.optionalString keepFirmwareFramebuffer "KeepSimpledrm=1"}
+          ${lib.optionalString cfg.plymouth.simpledrm "UseSimpledrm=1\nKeepSimpledrm=1"}
         '';
       };
       # Leave the last frame up until the display manager draws over it.
@@ -268,9 +255,10 @@ in
         ""
         "${config.boot.plymouth.package}/bin/plymouth quit --retain-splash"
       ];
-      # Taking the lingering simpledrm off seat0 hides it from compositors and
-      # logind; Plymouth ignores seats.
-      services.udev.packages = mkIf keepFirmwareFramebuffer [
+      # A driver that leaves simpledrm bound (nvidia without fbdev) would
+      # otherwise give compositors a phantom second monitor. Taking it off
+      # seat0 hides it from them and from logind; Plymouth ignores seats.
+      services.udev.packages = mkIf cfg.plymouth.simpledrm [
         (pkgs.writeTextDir "lib/udev/rules.d/72-openboot-simpledrm.rules" ''
           SUBSYSTEM=="drm", KERNEL=="card[0-9]*", KERNELS=="simple-framebuffer.0", TAG-="seat", TAG-="master-of-seat", ENV{ID_SEAT}="openboot-splash"
         '')
