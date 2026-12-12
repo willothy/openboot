@@ -240,11 +240,16 @@ in
           ${lib.optionalString cfg.plymouth.simpledrm "UseSimpledrm=1"}
         '';
       };
-      # Leave the last frame up until the display manager draws over it.
-      systemd.services.plymouth-quit.serviceConfig.ExecStart = [
-        ""
-        "${config.boot.plymouth.package}/bin/plymouth quit --retain-splash"
-      ];
+      systemd.services.plymouth-quit = {
+        # Leave the last frame up until the display manager draws over it.
+        serviceConfig.ExecStart = [
+          ""
+          "${config.boot.plymouth.package}/bin/plymouth quit --retain-splash"
+        ];
+        # Quitting only means something at boot. Rerun by a switch, it finds
+        # no plymouthd and fails the switch.
+        restartIfChanged = false;
+      };
     })
 
     (mkIf (!withLanzaboote) {
